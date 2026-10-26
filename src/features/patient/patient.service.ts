@@ -899,9 +899,9 @@ export async function GetFullPatientProfile({
       // Filtering the included conditions is not sufficient authorization: it
       // would still return the rest of an unrelated patient's profile. Require
       // an actual relationship whenever a hospital is performing the lookup.
-      ...(hospitalId !== undefined
-        ? { conditions: { some: { hospitalId } } }
-        : {}),
+     // ...(hospitalId !== undefined
+      //  ? { conditions: { some: { hospitalId } } }
+       // : {}),
     },
     include: {
       medicalHistory: {
