@@ -12,16 +12,56 @@ import FoundryAi from "./foundry_ai";
 //   - openai/gpt-4o-mini           (cheaper)
 //   - google/gemini-2.5-flash-lite (cheapest)
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_MODEL = "google/gemini-3.8-flash";
 
 // Cap the completion length. When max_tokens is omitted, OpenRouter reserves
 // credits for the model's full output ceiling (e.g. 65535 for gemini-2.5-flash)
 // and rejects the request with a 402 if the balance can't cover that worst case,
-// even though our JSON summaries use only a fraction of it. 8000 is ample for the
-// patient-summary and hospital-overview responses while staying well within a
-// small credit balance. Override with OPENROUTER_MAX_TOKENS if a model/task needs
-// more headroom.
-const DEFAULT_MAX_TOKENS = 8000;
+// even though our JSON summaries use only a fraction of it. 18000 leaves
+// headroom for low-effort reasoning tokens plus the structured JSON answer
+// while staying well within a small credit balance. Override with
+// OPENROUTER_MAX_TOKENS if a model/task needs more headroom.
+const DEFAULT_MAX_TOKENS = 18000;
+
+// Our tasks are structured-JSON summarisation, which doesn't need deep reasoning.
+// Some endpoints (e.g. gemini-3.8-flash) require reasoning and reject
+// `enabled: false` with a 400, so we default to "low" effort (override with
+// OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh|max).
+const DEFAULT_REASONING_EFFORT = "low";
+const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
+function resolveReasoningConfig(): {
+  reasoning: { enabled: false } | { effort: Exclude<ReasoningEffort, "none">; exclude: true };
+  hasExplicitEffort: boolean;
+} {
+  const envEffort = process.env.OPENROUTER_REASONING_EFFORT?.trim().toLowerCase();
+  const hasExplicitEffort = Boolean(
+    envEffort && REASONING_EFFORTS.includes(envEffort as ReasoningEffort),
+  );
+  const effort: ReasoningEffort = hasExplicitEffort
+    ? (envEffort as ReasoningEffort)
+    : DEFAULT_REASONING_EFFORT;
+
+  if (effort === "none") {
+    return { reasoning: { enabled: false }, hasExplicitEffort };
+  }
+  return { reasoning: { effort, exclude: true }, hasExplicitEffort };
+}
+
+async function sendOpenRouterRequest(apiKey: string, body: Record<string, unknown>): Promise<Response> {
+  return fetch(OPENROUTER_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      // Optional attribution headers OpenRouter uses for its dashboard/rankings.
+      "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "https://alivepost.app",
+      "X-Title": "Alivepost",
+    },
+    body: JSON.stringify(body),
+  });
+}
 
 // AI_PROVIDER picks the backend: "openrouter" (default) or "foundry"
 // (Claude on Microsoft Foundry, see foundry_ai.ts). Callers keep importing this
@@ -49,41 +89,45 @@ async function callOpenRouter({ SystemPrompt, Prompt }: AiPrompt): Promise<strin
       ? Math.floor(parsedMaxTokens)
       : DEFAULT_MAX_TOKENS;
 
-  const response = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      // Optional attribution headers OpenRouter uses for its dashboard/rankings.
-      "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "https://alivepost.app",
-      "X-Title": "Alivepost",
-    },
-    body: JSON.stringify({
-      model,
-      // A separate system/user split gives the system prompt inherent priority.
-      messages: [
-        { role: "system", content: `${SystemPrompt}\n\n${INJECTION_GUARD}` },
-        { role: "user", content: Prompt },
-      ],
-      // Low temperature keeps the structured JSON output stable and parseable.
-      temperature: 0.2,
-      // Explicit cap avoids OpenRouter reserving credits for the model's full
-      // output ceiling, which triggers a 402 on low balances (see note above).
-      max_tokens: maxTokens,
-      // Disable hidden reasoning/thinking (OpenRouter unified param). Models with
-      // dynamic thinking (e.g. gemini-2.5-flash) sometimes burn most of max_tokens
-      // on reasoning, truncating the visible JSON mid-object. Our summarization
-      // tasks don't need chain-of-thought, and disabling it also cuts cost.
-      reasoning: { enabled: false },
-    }),
-  });
+  const baseBody = {
+    model,
+    // A separate system/user split gives the system prompt inherent priority.
+    messages: [
+      { role: "system", content: `${SystemPrompt}\n\n${INJECTION_GUARD}` },
+      { role: "user", content: Prompt },
+    ],
+    // Low temperature keeps the structured JSON output stable and parseable.
+    temperature: 0.2,
+    // Explicit cap avoids OpenRouter reserving credits for the model's full
+    // output ceiling, which triggers a 402 on low balances (see note above).
+    max_tokens: maxTokens,
+  };
+
+  const { reasoning, hasExplicitEffort } = resolveReasoningConfig();
+
+  let response = await sendOpenRouterRequest(apiKey, { ...baseBody, reasoning });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new AppError(
-      `AI request failed (${response.status})${detail ? `: ${detail.slice(0, 300)}` : ""}`,
-      502,
-    );
+    let detail = await response.text().catch(() => "");
+    // Some non-reasoning endpoints reject the `reasoning` parameter with a 400.
+    // When using the default config, retry once without `reasoning`.
+    if (
+      !hasExplicitEffort &&
+      response.status === 400 &&
+      /reasoning/i.test(detail) &&
+      !/mandatory/i.test(detail)
+    ) {
+      response = await sendOpenRouterRequest(apiKey, baseBody);
+      if (!response.ok) {
+        detail = await response.text().catch(() => "");
+      }
+    }
+    if (!response.ok) {
+      throw new AppError(
+        `AI request failed (${response.status})${detail ? `: ${detail.slice(0, 300)}` : ""}`,
+        502,
+      );
+    }
   }
 
   const data = (await response.json()) as {
