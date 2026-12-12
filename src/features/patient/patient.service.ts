@@ -1,3 +1,4 @@
+import type { PatientConditionStatus } from "../../../generated/prisma/client";
 import prisma from "../../config/prisma";
 import type {
   AssignMedicineInput,
@@ -765,14 +766,20 @@ export async function GetAnsweredProgressForPatient(patientId: number) {
   return result.filter(item => item.answer !== null && item.answer !== undefined);
 }
 
-export async function GetAllPatientsForHospital(hospitalId: number, page: number, limit: number) {
+async function getPatientsForHospital(
+  hospitalId: number,
+  page: number,
+  limit: number,
+  status?: PatientConditionStatus,
+) {
   const skip = (page - 1) * limit;
+  const conditionFilter = status ? { hospitalId, status } : { hospitalId };
 
   const [patients, totalCount] = await Promise.all([
     prisma.patient.findMany({
       where: {
         conditions: {
-          some: { hospitalId },
+          some: conditionFilter,
         },
       },
       include: {
@@ -793,7 +800,7 @@ export async function GetAllPatientsForHospital(hospitalId: number, page: number
     prisma.patient.count({
       where: {
         conditions: {
-          some: { hospitalId },
+          some: conditionFilter,
         },
       },
     }),
@@ -810,55 +817,16 @@ export async function GetAllPatientsForHospital(hospitalId: number, page: number
   };
 }
 
+export async function GetAllPatientsForHospital(hospitalId: number, page: number, limit: number) {
+  return getPatientsForHospital(hospitalId, page, limit);
+}
+
 export async function GetHighRiskPatientsForHospital(hospitalId: number, page: number, limit: number) {
-  const skip = (page - 1) * limit;
+  return getPatientsForHospital(hospitalId, page, limit, "CRITICAL");
+}
 
-  const [patients, totalCount] = await Promise.all([
-    prisma.patient.findMany({
-      where: {
-        conditions: {
-          some: {
-            hospitalId,
-            status: "CRITICAL",
-          },
-        },
-      },
-      include: {
-        conditions: {
-          where: { hospitalId },
-          include: {
-            disease: true,
-            doctor: true,
-          },
-          orderBy: { startDate: "desc" },
-        },
-      },
-      orderBy: { createdAt: "desc" },
-      skip,
-      take: limit,
-    }),
-
-    prisma.patient.count({
-      where: {
-        conditions: {
-          some: {
-            hospitalId,
-            status: "CRITICAL",
-          },
-        },
-      },
-    }),
-  ]);
-
-  return {
-    patients,
-    pagination: {
-      total: totalCount,
-      page,
-      limit,
-      totalPages: Math.ceil(totalCount / limit),
-    },
-  };
+export async function GetRecoveredPatientsForHospital(hospitalId: number, page: number, limit: number) {
+  return getPatientsForHospital(hospitalId, page, limit, "RECOVERED");
 }
 
 
