@@ -18,7 +18,7 @@ import { GetAllPatientsForHospital } from '../../patient/patient.service.ts'
  * - highRiskPatients: Unique patients with at least one CRITICAL condition at this hospital
  */
 export async function GetDashboardSummary(hospitalId: number) {
-  const [totalPatients, activePatients, criticalAlerts, highRiskPatients] =
+  const [totalPatients, activePatients, criticalAlerts, highRiskPatients, recoveredPatients] =
     await Promise.all([
       // Total unique patients linked to this hospital
       prisma.patient.count({
@@ -62,6 +62,18 @@ export async function GetDashboardSummary(hospitalId: number) {
           },
         },
       }),
+
+      //Recovered patients: unique patients with at least one RECOVERED condition
+      prisma.patient.count({
+        where: {
+          conditions: {
+            some: {
+              hospitalId,
+              status: "RECOVERED",
+            },
+          },
+        },
+      }),
     ]);
 
   return {
@@ -69,6 +81,7 @@ export async function GetDashboardSummary(hospitalId: number) {
     activePatients,
     criticalAlerts,
     highRiskPatients,
+    recoveredPatients,
   };
 }
 
