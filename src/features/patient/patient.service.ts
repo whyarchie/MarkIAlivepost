@@ -227,6 +227,18 @@ export async function PatientConditionCreate(data: PatientConditionInput) {
     throw new AppError(COMMON_ERROR.INVALID_HOSPITAL, 404);
   }
 
+  const doctor = await prisma.doctor.findFirst({
+    where: {
+      id: data.doctorId,
+      hospitals: { some: { id: data.hospitalId } },
+    },
+    select: { id: true },
+  });
+
+  if (!doctor) {
+    throw new AppError(COMMON_ERROR.INVALID_DOCTOR, 404);
+  }
+
   const days = enrollmentDays(data.startDate, data.endDate);
   const totalRupees = days * hospital.perDayPatientCost;
   const totalPaise = totalRupees * 100;
@@ -702,6 +714,29 @@ export async function PatientMedicineStatus(data: PatientMedicineStatusInput, pa
   }
 }
 
+const PATIENT_DOCTOR_SELECT = {
+  id: true,
+  name: true,
+  username: true,
+  yoe: true,
+  about: true,
+  education: true,
+  specializationId: true,
+  specialization: {
+    select: {
+      id: true,
+      name: true,
+      description: true,
+    },
+  },
+  gender: true,
+  registrationNumber: true,
+  languages: true,
+  consultationFee: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 export async function GetPatientProfile(patientId: number) {
   const patient = await prisma.patient.findUnique({
     where: { id: patientId },
@@ -723,7 +758,9 @@ export async function GetPatientProfile(patientId: number) {
               userId: true,
             },
           },
-          doctor: true,
+          doctor: {
+            select: PATIENT_DOCTOR_SELECT,
+          },
           medicineAlloted: {
             include: {
               medicine: true,
@@ -787,7 +824,9 @@ async function getPatientsForHospital(
           where: { hospitalId },
           include: {
             disease: true,
-            doctor: true,
+            doctor: {
+              select: PATIENT_DOCTOR_SELECT,
+            },
           },
           orderBy: { startDate: "desc" },
         },
@@ -894,14 +933,7 @@ export async function GetFullPatientProfile({
             },
           },
           doctor: {
-            select: {
-              id: true,
-              name: true,
-              username: true,
-              hospitalId: true,
-              createdAt: true,
-              updatedAt: true,
-            },
+            select: PATIENT_DOCTOR_SELECT,
           },
           medicineAlloted: {
             include: {

@@ -34,13 +34,53 @@ model HospitalAiOverview {
     updatedAt   DateTime @updatedAt
 }
 
+enum DoctorEducation {
+    MBBS
+    MD
+    MS
+    DM
+    MCH
+    DNB
+    BDS
+    MDS
+    BAMS
+    BHMS
+    BUMS
+    BPT
+    MPT
+    PHD
+    DIPLOMA
+    FELLOWSHIP
+    OTHER
+}
+
+model Specialization {
+    id          Int      @id @default(autoincrement())
+    name        String   @unique
+    description String?
+    doctors     Doctor[]
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+}
+
 model Doctor {
-    id                Int                @id @default(autoincrement())
-    name              String
-    username          String             @unique
-    hospitalId        Int
-    hospital          Hospital           @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
-    patientConditions PatientCondition[]
-    createdAt         DateTime           @default(now())
-    updatedAt         DateTime           @updatedAt
+    id                 Int                @id @default(autoincrement())
+    name               String
+    username           String             @unique
+    password           String
+    yoe                Int
+    about              String?
+    education          DoctorEducation[]
+    specializationId   Int
+    specialization     Specialization     @relation(fields: [specializationId], references: [id])
+    gender             Gender
+    registrationNumber String            @unique
+    languages          String[]           @default([])
+    consultationFee    Int?
+    contactEmail       String              @unique
+    contactNumber      String               @unique
+    hospitals          Hospital[]
+    patientConditions  PatientCondition[]
+    createdAt          DateTime           @default(now())
+    updatedAt          DateTime           @updatedAt
 }
