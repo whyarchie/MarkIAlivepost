@@ -1,83 +1,47 @@
 import prisma from '../src/config/prisma';
 import bcrypt from 'bcrypt';
+import {
+    DISEASE_SEEDS,
+    MEDICINE_SEEDS,
+    SPECIALIZATION_SEEDS,
+} from './seedCatalogData';
+
+function requireByKey<T extends { id: number }>(
+    map: Map<string, T>,
+    key: string,
+    label: string,
+): number {
+    const item = map.get(key);
+    if (!item) throw new Error(`Missing seeded ${label}: ${key}`);
+    return item.id;
+}
 
 async function main() {
     console.log('🌱 Starting database seed...\n');
 
     // ── 1. Diseases ──────────────────────────────────────────────────
-    const diseases = await Promise.all([
-        prisma.disease.upsert({
-            where: { name: 'Diabetes Mellitus Type 2' },
-            update: {},
-            create: { name: 'Diabetes Mellitus Type 2', type: 'CHRONIC', description: 'A chronic condition affecting blood sugar regulation' },
-        }),
-        prisma.disease.upsert({
-            where: { name: 'Hypertension' },
-            update: {},
-            create: { name: 'Hypertension', type: 'CHRONIC', description: 'Persistently elevated arterial blood pressure' },
-        }),
-        prisma.disease.upsert({
-            where: { name: 'Asthma' },
-            update: {},
-            create: { name: 'Asthma', type: 'CHRONIC', description: 'Chronic inflammatory disease of the airways' },
-        }),
-        prisma.disease.upsert({
-            where: { name: 'Pneumonia' },
-            update: {},
-            create: { name: 'Pneumonia', type: 'ACUTE', description: 'Infection of the lungs causing inflammation in the air sacs' },
-        }),
-        prisma.disease.upsert({
-            where: { name: 'Dengue Fever' },
-            update: {},
-            create: { name: 'Dengue Fever', type: 'ACUTE', description: 'Mosquito-borne viral infection causing high fever' },
-        }),
-        prisma.disease.upsert({
-            where: { name: 'Migraine' },
-            update: {},
-            create: { name: 'Migraine', type: 'CHRONIC', description: 'Recurring headaches of moderate to severe intensity' },
-        }),
-    ]);
+    await prisma.disease.createMany({
+        data: DISEASE_SEEDS,
+        skipDuplicates: true,
+    });
+    const diseases = await prisma.disease.findMany({
+        where: { name: { in: DISEASE_SEEDS.map((d) => d.name) } },
+    });
+    const diseaseByName = new Map(diseases.map((d) => [d.name, d]));
+    const diseaseId = (name: string) => requireByKey(diseaseByName, name, 'disease');
 
     console.log(`✅ Seeded ${diseases.length} diseases`);
 
     // ── 2. Medicines ─────────────────────────────────────────────────
-    const medicines = await Promise.all([
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Glucophage', genericName: 'Metformin', manufacturer: 'Merck', dosageStrength: '500mg', dosageForm: 'TABLET' } },
-            update: {},
-            create: { brandName: 'Glucophage', genericName: 'Metformin', dosageForm: 'TABLET', dosageStrength: '500mg', manufacturer: 'Merck' },
-        }),
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Amlodac', genericName: 'Amlodipine', manufacturer: 'Zydus', dosageStrength: '5mg', dosageForm: 'TABLET' } },
-            update: {},
-            create: { brandName: 'Amlodac', genericName: 'Amlodipine', dosageForm: 'TABLET', dosageStrength: '5mg', manufacturer: 'Zydus' },
-        }),
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Asthalin', genericName: 'Salbutamol', manufacturer: 'Cipla', dosageStrength: '100mcg', dosageForm: 'INHALER' } },
-            update: {},
-            create: { brandName: 'Asthalin', genericName: 'Salbutamol', dosageForm: 'INHALER', dosageStrength: '100mcg', manufacturer: 'Cipla' },
-        }),
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Augmentin', genericName: 'Amoxicillin/Clavulanate', manufacturer: 'GSK', dosageStrength: '625mg', dosageForm: 'TABLET' } },
-            update: {},
-            create: { brandName: 'Augmentin', genericName: 'Amoxicillin/Clavulanate', dosageForm: 'TABLET', dosageStrength: '625mg', manufacturer: 'GSK' },
-        }),
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Crocin', genericName: 'Paracetamol', manufacturer: 'GSK', dosageStrength: '500mg', dosageForm: 'TABLET' } },
-            update: {},
-            create: { brandName: 'Crocin', genericName: 'Paracetamol', dosageForm: 'TABLET', dosageStrength: '500mg', manufacturer: 'GSK' },
-        }),
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Pan-D', genericName: 'Pantoprazole/Domperidone', manufacturer: 'Alkem', dosageStrength: '40mg', dosageForm: 'CAPSULE' } },
-            update: {},
-            create: { brandName: 'Pan-D', genericName: 'Pantoprazole/Domperidone', dosageForm: 'CAPSULE', dosageStrength: '40mg', manufacturer: 'Alkem' },
-        }),
-        prisma.medicine.upsert({
-            where: { brandName_genericName_manufacturer_dosageStrength_dosageForm: { brandName: 'Benadryl', genericName: 'Diphenhydramine', manufacturer: 'Johnson & Johnson', dosageStrength: '100ml', dosageForm: 'SYRUP' } },
-            update: {},
-            create: { brandName: 'Benadryl', genericName: 'Diphenhydramine', dosageForm: 'SYRUP', dosageStrength: '100ml', manufacturer: 'Johnson & Johnson' },
-        }),
-    ]);
+    await prisma.medicine.createMany({
+        data: MEDICINE_SEEDS,
+        skipDuplicates: true,
+    });
+    const medicines = await prisma.medicine.findMany({
+        where: { brandName: { in: MEDICINE_SEEDS.map((m) => m.brandName) } },
+    });
+    const medicineByBrand = new Map(medicines.map((m) => [m.brandName, m]));
+    const medicineId = (brandName: string) => requireByKey(medicineByBrand, brandName, 'medicine');
 
     console.log(`✅ Seeded ${medicines.length} medicines`);
 
@@ -129,30 +93,18 @@ async function main() {
     console.log(`✅ Seeded ${hospitals.length} hospitals`);
 
     // ── 4. Specializations ───────────────────────────────────────────
-    const specializations = await Promise.all([
-        prisma.specialization.upsert({
-            where: { name: 'Internal Medicine' },
-            update: { description: 'Diagnosis and non-surgical treatment of adult diseases and chronic conditions' },
-            create: { name: 'Internal Medicine', description: 'Diagnosis and non-surgical treatment of adult diseases and chronic conditions' },
-        }),
-        prisma.specialization.upsert({
-            where: { name: 'Pulmonology' },
-            update: { description: 'Respiratory tract and lung conditions including asthma and sleep medicine' },
-            create: { name: 'Pulmonology', description: 'Respiratory tract and lung conditions including asthma and sleep medicine' },
-        }),
-        prisma.specialization.upsert({
-            where: { name: 'Critical Care' },
-            update: { description: 'Intensive monitoring and life-support care for acute and severe illnesses' },
-            create: { name: 'Critical Care', description: 'Intensive monitoring and life-support care for acute and severe illnesses' },
-        }),
-        prisma.specialization.upsert({
-            where: { name: 'General Medicine' },
-            update: { description: 'Primary medical care, acute infections, and post-discharge follow-up' },
-            create: { name: 'General Medicine', description: 'Primary medical care, acute infections, and post-discharge follow-up' },
-        }),
-    ]);
+    await prisma.specialization.createMany({
+        data: SPECIALIZATION_SEEDS,
+        skipDuplicates: true,
+    });
+    const specializations = await prisma.specialization.findMany({
+        where: { name: { in: SPECIALIZATION_SEEDS.map((s) => s.name) } },
+    });
 
     console.log(`✅ Seeded ${specializations.length} specializations`);
+
+    const specializationByName = new Map(specializations.map((s) => [s.name, s]));
+    const specId = (name: string) => requireByKey(specializationByName, name, 'specialization');
 
     // ── 5. Doctors ───────────────────────────────────────────────────
     const doctorPassword = await bcrypt.hash('Doctor@123', 10);
@@ -164,7 +116,7 @@ async function main() {
                 yoe: 14,
                 about: 'Senior consultant specializing in diabetes, metabolic disorders, and long-term chronic care.',
                 education: ['MBBS', 'MD'],
-                specializationId: specializations[0].id,
+                specializationId: specId('Internal Medicine'),
                 gender: 'MALE',
                 registrationNumber: 'DMC-2012-44108',
                 languages: ['English', 'Hindi'],
@@ -180,7 +132,7 @@ async function main() {
                 yoe: 14,
                 about: 'Senior consultant specializing in diabetes, metabolic disorders, and long-term chronic care.',
                 education: ['MBBS', 'MD'],
-                specializationId: specializations[0].id,
+                specializationId: specId('Internal Medicine'),
                 gender: 'MALE',
                 registrationNumber: 'DMC-2012-44108',
                 languages: ['English', 'Hindi'],
@@ -196,7 +148,7 @@ async function main() {
                 yoe: 9,
                 about: 'Pulmonologist focused on asthma management, sleep medicine, and preventive respiratory care.',
                 education: ['MBBS', 'MD', 'FELLOWSHIP'],
-                specializationId: specializations[1].id,
+                specializationId: specId('Pulmonology'),
                 gender: 'FEMALE',
                 registrationNumber: 'DMC-2017-58214',
                 languages: ['English', 'Hindi', 'Gujarati'],
@@ -212,7 +164,7 @@ async function main() {
                 yoe: 9,
                 about: 'Pulmonologist focused on asthma management, sleep medicine, and preventive respiratory care.',
                 education: ['MBBS', 'MD', 'FELLOWSHIP'],
-                specializationId: specializations[1].id,
+                specializationId: specId('Pulmonology'),
                 gender: 'FEMALE',
                 registrationNumber: 'DMC-2017-58214',
                 languages: ['English', 'Hindi', 'Gujarati'],
@@ -228,7 +180,7 @@ async function main() {
                 yoe: 11,
                 about: 'Critical care and infectious disease specialist managing acute hospital admissions and recovery.',
                 education: ['MBBS', 'MD', 'DNB'],
-                specializationId: specializations[2].id,
+                specializationId: specId('Critical Care'),
                 gender: 'MALE',
                 registrationNumber: 'DMC-2015-51903',
                 languages: ['English', 'Hindi'],
@@ -244,7 +196,7 @@ async function main() {
                 yoe: 11,
                 about: 'Critical care and infectious disease specialist managing acute hospital admissions and recovery.',
                 education: ['MBBS', 'MD', 'DNB'],
-                specializationId: specializations[2].id,
+                specializationId: specId('Critical Care'),
                 gender: 'MALE',
                 registrationNumber: 'DMC-2015-51903',
                 languages: ['English', 'Hindi'],
@@ -260,7 +212,7 @@ async function main() {
                 yoe: 7,
                 about: 'General physician experienced in acute viral fevers, post-discharge monitoring, and family care.',
                 education: ['MBBS', 'MS'],
-                specializationId: specializations[3].id,
+                specializationId: specId('General Medicine'),
                 gender: 'MALE',
                 registrationNumber: 'HMC-2019-63042',
                 languages: ['English', 'Hindi', 'Punjabi'],
@@ -276,7 +228,7 @@ async function main() {
                 yoe: 7,
                 about: 'General physician experienced in acute viral fevers, post-discharge monitoring, and family care.',
                 education: ['MBBS', 'MS'],
-                specializationId: specializations[3].id,
+                specializationId: specId('General Medicine'),
                 gender: 'MALE',
                 registrationNumber: 'HMC-2019-63042',
                 languages: ['English', 'Hindi', 'Punjabi'],
@@ -351,11 +303,11 @@ async function main() {
     // ── 6. Medical History ───────────────────────────────────────────
     await prisma.medicalHistory.createMany({
         data: [
-            { diseaseId: diseases[0].id, patientId: patients[0].id, description: 'Diagnosed during routine check-up', startDate: new Date('2020-03-10') },
-            { diseaseId: diseases[1].id, patientId: patients[0].id, description: 'Family history of hypertension', startDate: new Date('2021-07-01') },
-            { diseaseId: diseases[2].id, patientId: patients[1].id, description: 'Childhood onset asthma', startDate: new Date('2005-01-15'), endDate: new Date('2018-06-01') },
-            { diseaseId: diseases[3].id, patientId: patients[2].id, description: 'Severe pneumonia post monsoon', startDate: new Date('2023-09-05'), endDate: new Date('2023-10-20') },
-            { diseaseId: diseases[5].id, patientId: patients[3].id, description: 'Chronic migraines with aura', startDate: new Date('2022-04-12') },
+            { diseaseId: diseaseId('Diabetes Mellitus Type 2'), patientId: patients[0].id, description: 'Diagnosed during routine check-up', startDate: new Date('2020-03-10') },
+            { diseaseId: diseaseId('Hypertension'), patientId: patients[0].id, description: 'Family history of hypertension', startDate: new Date('2021-07-01') },
+            { diseaseId: diseaseId('Asthma'), patientId: patients[1].id, description: 'Childhood onset asthma', startDate: new Date('2005-01-15'), endDate: new Date('2018-06-01') },
+            { diseaseId: diseaseId('Pneumonia'), patientId: patients[2].id, description: 'Severe pneumonia post monsoon', startDate: new Date('2023-09-05'), endDate: new Date('2023-10-20') },
+            { diseaseId: diseaseId('Migraine'), patientId: patients[3].id, description: 'Chronic migraines with aura', startDate: new Date('2022-04-12') },
         ],
         skipDuplicates: true,
     });
@@ -367,7 +319,7 @@ async function main() {
         prisma.patientCondition.create({
             data: {
                 patientId: patients[0].id,
-                diseaseId: diseases[0].id,
+                diseaseId: diseaseId('Diabetes Mellitus Type 2'),
                 status: 'STABLE',
                 startDate: new Date('2024-01-15'),
                 hospitalId: hospitals[0].id,
@@ -377,7 +329,7 @@ async function main() {
         prisma.patientCondition.create({
             data: {
                 patientId: patients[1].id,
-                diseaseId: diseases[2].id,
+                diseaseId: diseaseId('Asthma'),
                 status: 'STABLE',
                 startDate: new Date('2024-02-10'),
                 hospitalId: hospitals[0].id,
@@ -387,7 +339,7 @@ async function main() {
         prisma.patientCondition.create({
             data: {
                 patientId: patients[2].id,
-                diseaseId: diseases[3].id,
+                diseaseId: diseaseId('Pneumonia'),
                 status: 'CRITICAL',
                 startDate: new Date('2024-03-01'),
                 hospitalId: hospitals[1].id,
@@ -397,7 +349,7 @@ async function main() {
         prisma.patientCondition.create({
             data: {
                 patientId: patients[3].id,
-                diseaseId: diseases[4].id,
+                diseaseId: diseaseId('Dengue Fever'),
                 status: 'RECOVERED',
                 startDate: new Date('2024-01-20'),
                 endDate: new Date('2024-02-15'),
@@ -414,7 +366,7 @@ async function main() {
         prisma.medicineAllotted.create({
             data: {
                 patientConditionId: conditions[0].id,
-                medicineId: medicines[0].id, // Metformin for diabetes
+                medicineId: medicineId('Glucophage'), // Metformin for diabetes
                 quantity: 2,
                 tillDate: new Date('2025-01-15'),
             },
@@ -422,7 +374,7 @@ async function main() {
         prisma.medicineAllotted.create({
             data: {
                 patientConditionId: conditions[1].id,
-                medicineId: medicines[2].id, // Salbutamol inhaler for asthma
+                medicineId: medicineId('Asthalin'), // Salbutamol inhaler for asthma
                 quantity: 1,
                 tillDate: new Date('2025-02-10'),
             },
@@ -430,7 +382,7 @@ async function main() {
         prisma.medicineAllotted.create({
             data: {
                 patientConditionId: conditions[2].id,
-                medicineId: medicines[3].id, // Augmentin for pneumonia
+                medicineId: medicineId('Augmentin'), // Augmentin for pneumonia
                 quantity: 3,
                 tillDate: new Date('2024-04-01'),
             },
@@ -438,7 +390,7 @@ async function main() {
         prisma.medicineAllotted.create({
             data: {
                 patientConditionId: conditions[2].id,
-                medicineId: medicines[4].id, // Paracetamol for pneumonia fever
+                medicineId: medicineId('Crocin'), // Paracetamol for pneumonia fever
                 quantity: 2,
                 tillDate: new Date('2024-04-01'),
             },

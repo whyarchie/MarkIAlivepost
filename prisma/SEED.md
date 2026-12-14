@@ -12,10 +12,10 @@ bun run db:seed
 
 | Model | Count | Notes |
 |---|---|---|
-| Disease | 6 | 4 Chronic, 2 Acute |
-| Medicine | 7 | Tablets, Inhaler, Capsule, Syrup |
+| Disease | 100 | Chronic and Acute clinical conditions (`prisma/seedCatalogData.ts`) |
+| Medicine | 100 | Tablets, Capsules, Syrups, Injections, Inhalers, Creams, Ointments, Gels, Drops, Powder |
 | Hospital | 3 | Apollo Delhi, AIIMS, Fortis Gurgaon |
-| Specialization | 4 | Internal Medicine, Pulmonology, Critical Care, General Medicine |
+| Specialization | 100 | Primary, surgical, and subspecialty medical fields (`prisma/seedCatalogData.ts`) |
 | Doctor | 4 | Dr. Sharma (Internal Medicine, 14 YOE), Dr. Patel (Pulmonology, 9 YOE), Dr. Gupta (Critical Care, 11 YOE), Dr. Singh (General Medicine, 7 YOE) |
 | Patient | 4 | Mixed genders, blood groups |
 | Admin | 1 | Bootstrap super admin (`super_admin`) |
