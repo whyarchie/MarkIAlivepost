@@ -51,7 +51,9 @@ async function main() {
     const hospitals = await Promise.all([
         prisma.hospital.upsert({
             where: { userId: 'apollo_delhi' },
-            update: {},
+            // Balance is stored in paise as a 32-bit INTEGER (max 2,147,483,647 paise ≈ ₹2.14 Cr);
+            // seed ₹2 Cr (2,000,000,000 paise) safely within Int range.
+            update: { balance: 2_000_000_000 },
             create: {
                 name: 'Apollo Hospital Delhi',
                 helplineNumber: '011-26825000',
@@ -60,6 +62,7 @@ async function main() {
                 address: 'Sarita Vihar, Delhi Mathura Road, New Delhi - 110076',
                 userId: 'apollo_delhi',
                 password: hashedPassword,
+                balance: 2_000_000_000,
             },
         }),
         prisma.hospital.upsert({

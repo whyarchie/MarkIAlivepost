@@ -29,11 +29,11 @@ bun run db:seed
 
 All hospitals share the same password for dev convenience:
 
-| Hospital | User ID | Password |
-|---|---|---|
-| Apollo Hospital Delhi | `apollo_delhi` | `Hospital@123` |
-| AIIMS New Delhi | `aiims_delhi` | `Hospital@123` |
-| Fortis Gurgaon | `fortis_gurgaon` | `Hospital@123` |
+| Hospital | User ID | Password | Seeded Balance |
+|---|---|---|---|
+| Apollo Hospital Delhi | `apollo_delhi` | `Hospital@123` | ₹2 Cr (`2,000,000,000` paise) |
+| AIIMS New Delhi | `aiims_delhi` | `Hospital@123` | ₹0 |
+| Fortis Gurgaon | `fortis_gurgaon` | `Hospital@123` | ₹0 |
 
 **Admin console:**
 
