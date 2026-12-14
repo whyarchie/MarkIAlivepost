@@ -1,0 +1,53 @@
+enum BlogAuthorRole {
+  ADMIN
+  HOSPITAL
+  DOCTOR
+}
+
+enum BlogImageStatus {
+  PENDING
+  UPLOADED
+}
+
+model BlogPost {
+  id          Int            @id @default(autoincrement())
+  slug        String         @unique
+  title       String
+  summary     String
+  content     String
+  images      String[]       @default([])
+  published   Boolean        @default(true)
+  publishedAt DateTime?
+  doctorId    Int?
+  doctor      Doctor?        @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+  hospitalId  Int?
+  hospital    Hospital?      @relation(fields: [hospitalId], references: [id], onDelete: SetNull)
+  authorRole  BlogAuthorRole
+  authorId    Int
+  blogImages  BlogImage[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([published, publishedAt, id])
+  @@index([doctorId])
+  @@index([hospitalId])
+  @@index([authorRole, authorId])
+}
+
+model BlogImage {
+  id             String          @id @default(uuid())
+  blogPostId     Int?
+  blogPost       BlogPost?       @relation(fields: [blogPostId], references: [id], onDelete: SetNull)
+  uploadedByRole BlogAuthorRole
+  uploadedById   Int
+  status         BlogImageStatus @default(PENDING)
+  storageKey     String          @unique
+  originalName   String
+  mimeType       String
+  byteSize       Int
+  expiresAt      DateTime
+  createdAt      DateTime        @default(now())
+
+  @@index([blogPostId])
+  @@index([status, expiresAt])
+}

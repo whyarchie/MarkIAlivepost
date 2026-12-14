@@ -12,6 +12,7 @@ model Hospital {
     password          String
     doctor            Doctor[]
     patientCondition  PatientCondition[]
+    blogPosts         BlogPost[]
     aiOverview        HospitalAiOverview?
     createdAt         DateTime           @default(now())
     updatedAt         DateTime           @updatedAt
@@ -81,6 +82,7 @@ model Doctor {
     contactNumber      String               @unique
     hospitals          Hospital[]
     patientConditions  PatientCondition[]
+    blogPosts          BlogPost[]
     createdAt          DateTime           @default(now())
     updatedAt          DateTime           @updatedAt
 }

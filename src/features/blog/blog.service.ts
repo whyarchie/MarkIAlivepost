@@ -1,0 +1,549 @@
+import { randomBytes } from "node:crypto";
+import type { Prisma } from "../../../generated/prisma/client";
+import prisma from "../../config/prisma";
+import { AppError } from "../../utils/AppError";
+import {
+  estimateReadingTimeMinutes,
+  extractBlogImageIds,
+  hasVisibleBlogContent,
+  sanitizeBlogHtml,
+} from "./blog.sanitize";
+import {
+  BLOG_MAX_IMAGE_BYTES,
+  type BlogCreateInput,
+  type BlogListQuery,
+  type BlogPresignImageInput,
+  type BlogUpdateInput,
+} from "./blog.schema";
+import {
+  BLOG_IMAGE_MIME_SET,
+  createBlogImageIdentity,
+  createBlogPresignedUpload,
+  deleteBlogStoredObject,
+  getBlogImageDelivery,
+  matchesBlogImageSignature,
+  uploadBlogImageBuffer,
+  verifyBlogUploadedObject,
+} from "./blog.storage";
+
+type BlogAuthorRoleValue = "ADMIN" | "HOSPITAL" | "DOCTOR";
+
+const BLOG_INCLUDE = {
+  doctor: {
+    select: {
+      id: true,
+      name: true,
+      username: true,
+      yoe: true,
+      about: true,
+      education: true,
+      gender: true,
+      specialization: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+  },
+  hospital: {
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      helplineNumber: true,
+    },
+  },
+} as const;
+
+type BlogRecordWithRelations = Prisma.BlogPostGetPayload<{
+  include: typeof BLOG_INCLUDE;
+}>;
+
+export function requireAdminAuthor(user: AuthUserType): BlogAuthorRoleValue {
+  if (user.role !== "Admin") {
+    throw new AppError("Only admins can create, publish, or manage blog posts", 403);
+  }
+  return "ADMIN";
+}
+
+function formatBlogPost(post: BlogRecordWithRelations) {
+  return {
+    id: post.id,
+    slug: post.slug,
+    title: post.title,
+    summary: post.summary,
+    content: post.content,
+    images: post.images,
+    published: post.published,
+    publishedAt: post.publishedAt,
+    doctorId: post.doctorId,
+    hospitalId: post.hospitalId,
+    doctor: post.doctor,
+    hospital: post.hospital,
+    authorRole: post.authorRole,
+    authorId: post.authorId,
+    readingTimeMinutes: estimateReadingTimeMinutes(post.content),
+    createdAt: post.createdAt,
+    updatedAt: post.updatedAt,
+  };
+}
+
+function slugifyTitle(title: string): string {
+  const base = title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72);
+  return base || "article";
+}
+
+async function generateUniqueSlug(title: string): Promise<string> {
+  const base = slugifyTitle(title);
+  const existing = await prisma.blogPost.findUnique({
+    where: { slug: base },
+    select: { id: true },
+  });
+  if (!existing) return base;
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = `${base}-${randomBytes(3).toString("hex")}`;
+    const conflict = await prisma.blogPost.findUnique({
+      where: { slug: candidate },
+      select: { id: true },
+    });
+    if (!conflict) return candidate;
+  }
+
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+async function validateOptionalAssociations(
+  doctorId: number | null | undefined,
+  hospitalId: number | null | undefined,
+) {
+  if (hospitalId !== undefined && hospitalId !== null) {
+    const hospital = await prisma.hospital.findUnique({
+      where: { id: hospitalId },
+      select: { id: true },
+    });
+    if (!hospital) {
+      throw new AppError("Hospital not found", 404);
+    }
+  }
+
+  if (doctorId !== undefined && doctorId !== null) {
+    const doctor = await prisma.doctor.findUnique({
+      where: { id: doctorId },
+      select: { id: true },
+    });
+    if (!doctor) {
+      throw new AppError("Doctor not found", 404);
+    }
+  }
+}
+
+async function syncPostImages(
+  tx: Prisma.TransactionClient,
+  blogPostId: number,
+  sanitizedContent: string,
+  images: string[],
+) {
+  const imageIds = extractBlogImageIds(sanitizedContent, images);
+
+  await tx.blogImage.updateMany({
+    where: {
+      blogPostId,
+      ...(imageIds.length ? { id: { notIn: imageIds } } : {}),
+    },
+    data: { blogPostId: null },
+  });
+
+  if (imageIds.length) {
+    await tx.blogImage.updateMany({
+      where: {
+        id: { in: imageIds },
+        status: "UPLOADED",
+      },
+      data: { blogPostId },
+    });
+  }
+}
+
+export async function uploadBlogImage(
+  user: AuthUserType,
+  input: {
+    buffer: Buffer;
+    mimeType: string;
+    fileName?: string;
+  },
+) {
+  const role = requireAdminAuthor(user);
+  const mimeType = input.mimeType.split(";", 1)[0]?.trim().toLowerCase() || "";
+  if (!BLOG_IMAGE_MIME_SET.has(mimeType)) {
+    throw new AppError(
+      "Unsupported image type. Allowed: image/jpeg, image/png, image/webp, image/gif",
+      400,
+    );
+  }
+  if (!input.buffer.length || input.buffer.length > BLOG_MAX_IMAGE_BYTES) {
+    throw new AppError("Image size must be between 1 byte and 10 MB", 400);
+  }
+  if (!matchesBlogImageSignature(mimeType, input.buffer.subarray(0, 16))) {
+    throw new AppError(
+      "Image contents do not match the declared file type",
+      400,
+    );
+  }
+
+  const identity = createBlogImageIdentity(mimeType);
+  await uploadBlogImageBuffer({
+    storageKey: identity.storageKey,
+    mimeType,
+    buffer: input.buffer,
+  });
+
+  const safeName =
+    (input.fileName || "image").trim().replace(/[\r\n"/\\]/g, "_").slice(0, 255) ||
+    "image";
+
+  const record = await prisma.blogImage.create({
+    data: {
+      id: identity.id,
+      uploadedByRole: role,
+      uploadedById: user.id,
+      status: "UPLOADED",
+      storageKey: identity.storageKey,
+      originalName: safeName,
+      mimeType,
+      byteSize: input.buffer.length,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    },
+  });
+
+  return {
+    id: record.id,
+    url: `/api/v1/blog/images/${record.id}`,
+    fileName: record.originalName,
+    mimeType: record.mimeType,
+    byteSize: record.byteSize,
+  };
+}
+
+export async function presignBlogImage(
+  user: AuthUserType,
+  input: BlogPresignImageInput,
+) {
+  const role = requireAdminAuthor(user);
+  const identity = createBlogImageIdentity(input.mimeType);
+  const upload = await createBlogPresignedUpload({
+    storageKey: identity.storageKey,
+    mimeType: input.mimeType,
+    byteSize: input.byteSize,
+  });
+
+  const expiresAt = new Date(Date.now() + upload.expiresInSeconds * 1000);
+  await prisma.blogImage.create({
+    data: {
+      id: identity.id,
+      uploadedByRole: role,
+      uploadedById: user.id,
+      status: "PENDING",
+      storageKey: identity.storageKey,
+      originalName: input.fileName,
+      mimeType: input.mimeType,
+      byteSize: input.byteSize,
+      expiresAt,
+    },
+  });
+
+  return {
+    imageId: identity.id,
+    url: `/api/v1/blog/images/${identity.id}`,
+    uploadUrl: upload.uploadUrl,
+    expiresAt,
+    expiresInSeconds: upload.expiresInSeconds,
+    requiredHeaders: upload.requiredHeaders,
+  };
+}
+
+export async function confirmBlogImage(user: AuthUserType, imageId: string) {
+  requireAdminAuthor(user);
+  const image = await prisma.blogImage.findUnique({ where: { id: imageId } });
+  if (!image) {
+    throw new AppError("Blog image not found", 404);
+  }
+
+  if (image.status === "UPLOADED") {
+    return {
+      id: image.id,
+      url: `/api/v1/blog/images/${image.id}`,
+      fileName: image.originalName,
+      mimeType: image.mimeType,
+      byteSize: image.byteSize,
+    };
+  }
+
+  if (image.expiresAt < new Date()) {
+    throw new AppError("Upload URL has expired", 400);
+  }
+
+  await verifyBlogUploadedObject({
+    storageKey: image.storageKey,
+    expectedMimeType: image.mimeType,
+    expectedByteSize: image.byteSize,
+  });
+
+  const updated = await prisma.blogImage.update({
+    where: { id: image.id },
+    data: { status: "UPLOADED" },
+  });
+
+  return {
+    id: updated.id,
+    url: `/api/v1/blog/images/${updated.id}`,
+    fileName: updated.originalName,
+    mimeType: updated.mimeType,
+    byteSize: updated.byteSize,
+  };
+}
+
+export async function getBlogImageForServing(imageId: string) {
+  const image = await prisma.blogImage.findUnique({
+    where: { id: imageId },
+  });
+  if (!image || image.status !== "UPLOADED") {
+    throw new AppError("Blog image not found", 404);
+  }
+  return getBlogImageDelivery({
+    storageKey: image.storageKey,
+    originalName: image.originalName,
+    mimeType: image.mimeType,
+  });
+}
+
+export async function createBlogPost(
+  user: AuthUserType,
+  input: BlogCreateInput,
+) {
+  const authorRole = requireAdminAuthor(user);
+  const sanitizedContent = sanitizeBlogHtml(input.content);
+  if (!hasVisibleBlogContent(sanitizedContent)) {
+    throw new AppError("Blog content cannot be empty", 400);
+  }
+
+  const doctorId = input.doctorId ?? null;
+  const hospitalId = input.hospitalId ?? null;
+  await validateOptionalAssociations(doctorId, hospitalId);
+
+  const slug = await generateUniqueSlug(input.title);
+  const published = input.published ?? true;
+  const publishedAt = published ? new Date() : null;
+
+  const created = await prisma.$transaction(async (tx) => {
+    const post = await tx.blogPost.create({
+      data: {
+        slug,
+        title: input.title,
+        summary: input.summary,
+        content: sanitizedContent,
+        images: input.images ?? [],
+        published,
+        publishedAt,
+        doctorId,
+        hospitalId,
+        authorRole,
+        authorId: user.id,
+      },
+      include: BLOG_INCLUDE,
+    });
+
+    await syncPostImages(tx, post.id, sanitizedContent, post.images);
+    return post;
+  });
+
+  return formatBlogPost(created);
+}
+
+export async function listBlogPosts(
+  query: BlogListQuery,
+  user?: AuthUserType,
+) {
+  const where: Prisma.BlogPostWhereInput = {};
+
+  if (user?.role === "Admin" && query.published) {
+    if (query.published === "true") where.published = true;
+    else if (query.published === "false") where.published = false;
+  } else if (user?.role === "Admin" && query.mine) {
+    // Admin viewing the blog console sees both published and draft posts.
+  } else {
+    where.published = true;
+  }
+
+  if (query.doctorId) {
+    where.doctorId = query.doctorId;
+  }
+  if (query.hospitalId) {
+    where.hospitalId = query.hospitalId;
+  }
+
+  if (query.search) {
+    const searchFilter: Prisma.BlogPostWhereInput[] = [
+      { title: { contains: query.search, mode: "insensitive" } },
+      { summary: { contains: query.search, mode: "insensitive" } },
+      { doctor: { name: { contains: query.search, mode: "insensitive" } } },
+      { hospital: { name: { contains: query.search, mode: "insensitive" } } },
+    ];
+    if (where.OR) {
+      where.AND = [{ OR: where.OR }, { OR: searchFilter }];
+      delete where.OR;
+    } else {
+      where.OR = searchFilter;
+    }
+  }
+
+  const skip = (query.page - 1) * query.limit;
+
+  const [total, posts] = await Promise.all([
+    prisma.blogPost.count({ where }),
+    prisma.blogPost.findMany({
+      where,
+      include: BLOG_INCLUDE,
+      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      skip,
+      take: query.limit,
+    }),
+  ]);
+
+  return {
+    blogs: posts.map(formatBlogPost),
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+    },
+  };
+}
+
+export async function getBlogPostByIdOrSlug(
+  idOrSlug: string,
+  user?: AuthUserType,
+) {
+  const numericId = /^\d+$/.test(idOrSlug) ? Number(idOrSlug) : null;
+  const post = await prisma.blogPost.findUnique({
+    where: numericId ? { id: numericId } : { slug: idOrSlug },
+    include: BLOG_INCLUDE,
+  });
+
+  if (!post) {
+    throw new AppError("Blog post not found", 404);
+  }
+
+  if (!post.published && user?.role !== "Admin") {
+    throw new AppError("Blog post not found", 404);
+  }
+
+  return formatBlogPost(post);
+}
+
+export async function updateBlogPost(
+  id: number,
+  user: AuthUserType,
+  input: BlogUpdateInput,
+) {
+  requireAdminAuthor(user);
+
+  const existing = await prisma.blogPost.findUnique({
+    where: { id },
+  });
+  if (!existing) {
+    throw new AppError("Blog post not found", 404);
+  }
+
+  const nextDoctorId =
+    "doctorId" in input ? (input.doctorId ?? null) : existing.doctorId;
+  const nextHospitalId =
+    "hospitalId" in input ? (input.hospitalId ?? null) : existing.hospitalId;
+
+  await validateOptionalAssociations(
+    "doctorId" in input ? nextDoctorId : undefined,
+    "hospitalId" in input ? nextHospitalId : undefined,
+  );
+
+  let nextContent = existing.content;
+  if (input.content !== undefined) {
+    nextContent = sanitizeBlogHtml(input.content);
+    if (!hasVisibleBlogContent(nextContent)) {
+      throw new AppError("Blog content cannot be empty", 400);
+    }
+  }
+
+  const nextImages = input.images !== undefined ? input.images : existing.images;
+
+  let nextPublishedAt = existing.publishedAt;
+  if (input.published !== undefined) {
+    if (input.published && !existing.publishedAt) {
+      nextPublishedAt = new Date();
+    } else if (!input.published) {
+      nextPublishedAt = null;
+    }
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const post = await tx.blogPost.update({
+      where: { id },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.summary !== undefined ? { summary: input.summary } : {}),
+        ...(input.content !== undefined ? { content: nextContent } : {}),
+        ...(input.images !== undefined ? { images: nextImages } : {}),
+        ...("doctorId" in input ? { doctorId: nextDoctorId } : {}),
+        ...("hospitalId" in input ? { hospitalId: nextHospitalId } : {}),
+        ...(input.published !== undefined
+          ? { published: input.published, publishedAt: nextPublishedAt }
+          : {}),
+      },
+      include: BLOG_INCLUDE,
+    });
+
+    await syncPostImages(tx, post.id, nextContent, nextImages);
+    return post;
+  });
+
+  return formatBlogPost(updated);
+}
+
+export async function deleteBlogPost(id: number, user: AuthUserType) {
+  requireAdminAuthor(user);
+
+  const existing = await prisma.blogPost.findUnique({
+    where: { id },
+    include: {
+      blogImages: {
+        select: { id: true, storageKey: true },
+      },
+    },
+  });
+
+  if (!existing) {
+    throw new AppError("Blog post not found", 404);
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (existing.blogImages.length) {
+      await tx.blogImage.deleteMany({
+        where: { id: { in: existing.blogImages.map((img) => img.id) } },
+      });
+    }
+    await tx.blogPost.delete({ where: { id } });
+  });
+
+  await Promise.allSettled(
+    existing.blogImages.map((img) => deleteBlogStoredObject(img.storageKey)),
+  );
+
+  return { id: existing.id, slug: existing.slug };
+}
