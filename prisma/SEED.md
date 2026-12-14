@@ -15,7 +15,8 @@ bun run db:seed
 | Disease | 6 | 4 Chronic, 2 Acute |
 | Medicine | 7 | Tablets, Inhaler, Capsule, Syrup |
 | Hospital | 3 | Apollo Delhi, AIIMS, Fortis Gurgaon |
-| Doctor | 4 | 2 at Apollo, 1 at AIIMS, 1 at Fortis |
+| Specialization | 4 | Internal Medicine, Pulmonology, Critical Care, General Medicine |
+| Doctor | 4 | Dr. Sharma (Internal Medicine, 14 YOE), Dr. Patel (Pulmonology, 9 YOE), Dr. Gupta (Critical Care, 11 YOE), Dr. Singh (General Medicine, 7 YOE) |
 | Patient | 4 | Mixed genders, blood groups |
 | Admin | 1 | Bootstrap super admin (`super_admin`) |
 | MedicalHistory | 5 | Linked to patients & diseases |
@@ -40,6 +41,10 @@ All hospitals share the same password for dev convenience:
 |---|---|---|
 | Super Admin | `super_admin` | `Admin@123` |
 
+**Doctors:**
+
+All seeded doctors (`dr.sharma`, `dr.patel`, `dr.gupta`, `dr.singh`) share password `Doctor@123`.
+
 ## Idempotency
 
 - **Safe to re-run** for base entities (Disease, Medicine, Hospital, Doctor, Patient) — they use `upsert` on unique fields.
@@ -52,7 +57,8 @@ All hospitals share the same password for dev convenience:
 
 ```mermaid
 erDiagram
-    Hospital ||--o{ Doctor : has
+    Hospital }o--o{ Doctor : has
+    Specialization ||--o{ Doctor : categorizes
     Hospital ||--o{ PatientCondition : manages
     Doctor ||--o{ PatientCondition : treats
     Patient ||--o{ MedicalHistory : has

@@ -25,6 +25,7 @@ const patientProgressCreateMany = mock(async (query: any) => ({
 const medicineAllottedCreate = mock(async (_query: unknown) => ({ id: 71 }));
 const hospitalUpdateMany = mock(async (_query: unknown) => ({ count: 1 }));
 const hospitalFindUnique = mock(async (_query: unknown) => ({ balance: 75_000 }));
+const doctorFindFirst = mock(async (_query: unknown) => ({ id: 4 }));
 
 const prismaMock: any = {
   patient: { findFirst },
@@ -38,6 +39,9 @@ const prismaMock: any = {
   hospital: {
     updateMany: hospitalUpdateMany,
     findUnique: hospitalFindUnique,
+  },
+  doctor: {
+    findFirst: doctorFindFirst,
   },
 };
 const transaction = mock(async (callback: (tx: any) => unknown) =>
@@ -56,6 +60,7 @@ const {
   ExtendPatientCondition,
   GetFullPatientProfile,
   GetPatientSummary,
+  PatientConditionCreate,
   SearchPatientByMobile,
 } = await import("./patient.service");
 const { CreateprogressSchema } = await import("./patient.schema");
@@ -80,6 +85,8 @@ beforeEach(() => {
   hospitalUpdateMany.mockResolvedValue({ count: 1 });
   hospitalFindUnique.mockClear();
   hospitalFindUnique.mockResolvedValue({ balance: 75_000 });
+  doctorFindFirst.mockClear();
+  doctorFindFirst.mockResolvedValue({ id: 4 });
   transaction.mockClear();
   transaction.mockImplementation(async (callback: (tx: any) => unknown) =>
     callback(prismaMock),
@@ -361,5 +368,33 @@ describe("condition paid-window extension", () => {
       totalCost: 20_000,
       charged: 10_000,
     });
+  });
+});
+
+describe("condition doctor hospital affiliation", () => {
+  test("rejects condition creation when doctor is not affiliated with the hospital", async () => {
+    hospitalFindUnique.mockResolvedValueOnce({ perDayPatientCost: 100 } as any);
+    doctorFindFirst.mockResolvedValueOnce(null as any);
+
+    await expect(
+      PatientConditionCreate({
+        patientId: 17,
+        hostpitalPatientId: "HP-1",
+        diseaseId: 2,
+        hospitalId: 9,
+        doctorId: 4,
+        status: "STABLE",
+        startDate: new Date("2026-08-01T00:00:00.000Z"),
+        endDate: new Date("2026-08-05T00:00:00.000Z"),
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    expect(doctorFindFirst.mock.calls[0]?.[0]).toMatchObject({
+      where: {
+        id: 4,
+        hospitals: { some: { id: 9 } },
+      },
+    });
+    expect(hospitalUpdateMany).not.toHaveBeenCalled();
   });
 });
