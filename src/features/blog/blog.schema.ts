@@ -8,6 +8,7 @@ export const BLOG_IMAGE_MIME_TYPES = [
   "image/png",
   "image/webp",
   "image/gif",
+  "image/avif",
 ] as const;
 
 const imageUrlSchema = z

@@ -167,6 +167,13 @@ describe("blog image signature check", () => {
       true,
     );
     assert.equal(
+      matchesBlogImageSignature(
+        "image/avif",
+        Buffer.from("\x00\x00\x00\x1cftypavif", "binary"),
+      ),
+      true,
+    );
+    assert.equal(
       matchesBlogImageSignature("image/png", Buffer.from("not-a-png", "ascii")),
       false,
     );
