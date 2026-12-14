@@ -181,10 +181,11 @@ export async function uploadBlogImage(
   },
 ) {
   const role = requireAdminAuthor(user);
-  const mimeType = input.mimeType.split(";", 1)[0]?.trim().toLowerCase() || "";
+  const rawMime = input.mimeType.split(";", 1)[0]?.trim().toLowerCase() || "";
+  const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
   if (!BLOG_IMAGE_MIME_SET.has(mimeType)) {
     throw new AppError(
-      "Unsupported image type. Allowed: image/jpeg, image/png, image/webp, image/gif",
+      "Unsupported image type. Allowed: JPEG, PNG, WebP, GIF, AVIF",
       400,
     );
   }

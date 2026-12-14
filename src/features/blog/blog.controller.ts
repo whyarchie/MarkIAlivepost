@@ -76,8 +76,15 @@ blogRouter.post(
   AuthUser,
   requireRole("Admin"),
   express.raw({
-    type: ["image/jpeg", "image/png", "image/webp", "image/gif"],
-    limit: BLOG_MAX_IMAGE_BYTES,
+    type: [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ],
+    limit: "11mb",
   }),
   async (req, res, next) => {
     try {

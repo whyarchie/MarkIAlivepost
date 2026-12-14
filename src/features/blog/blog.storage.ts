@@ -28,6 +28,7 @@ export const BLOG_IMAGE_MIME_SET = new Set<string>([
   "image/png",
   "image/webp",
   "image/gif",
+  "image/avif",
 ]);
 
 const EXTENSIONS: Record<string, string> = {
@@ -35,6 +36,7 @@ const EXTENSIONS: Record<string, string> = {
   "image/png": ".png",
   "image/webp": ".webp",
   "image/gif": ".gif",
+  "image/avif": ".avif",
 };
 
 const AZURE_BLOB_KEY_PREFIX = "azure-blob:";
@@ -70,6 +72,15 @@ export function matchesBlogImageSignature(
   if (mimeType === "image/gif") {
     const header = bytes.subarray(0, 6).toString("ascii");
     return header === "GIF87a" || header === "GIF89a";
+  }
+  if (mimeType === "image/avif") {
+    if (bytes.length < 12) return false;
+    const box = bytes.subarray(4, 8).toString("ascii");
+    const brand = bytes.subarray(8, 12).toString("ascii");
+    return (
+      box === "ftyp" &&
+      (brand === "avif" || brand === "avis" || brand === "mif1")
+    );
   }
   return false;
 }
