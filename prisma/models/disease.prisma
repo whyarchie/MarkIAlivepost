@@ -5,6 +5,7 @@ model Disease{
     description String?
     patientConditions PatientCondition[]
     medicalHistories MedicalHistory[]
+    blogPosts BlogPost[]
 }
 enum DiseaseType{
      CHRONIC

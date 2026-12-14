@@ -55,6 +55,7 @@ export const BlogCreateSchema = z.object({
     .transform((items) => Array.from(new Set(items))),
   doctorId: optionalNullablePositiveId("Doctor ID"),
   hospitalId: optionalNullablePositiveId("Hospital ID"),
+  diseaseId: optionalNullablePositiveId("Disease ID"),
   published: z.boolean().optional().default(true),
 });
 
@@ -85,6 +86,7 @@ export const BlogUpdateSchema = z
       .optional(),
     doctorId: optionalNullablePositiveId("Doctor ID"),
     hospitalId: optionalNullablePositiveId("Hospital ID"),
+    diseaseId: optionalNullablePositiveId("Disease ID"),
     published: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
@@ -97,6 +99,8 @@ export const BlogListQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
   doctorId: z.coerce.number().int().positive().optional(),
   hospitalId: z.coerce.number().int().positive().optional(),
+  diseaseId: z.coerce.number().int().positive().optional(),
+  diseaseType: z.enum(["CHRONIC", "ACUTE"]).optional(),
   mine: z
     .enum(["true", "false"])
     .optional()

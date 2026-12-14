@@ -17,6 +17,7 @@ import {
   deleteBlogPost,
   getBlogImageForServing,
   getBlogPostByIdOrSlug,
+  listBlogDiseases,
   listBlogPosts,
   presignBlogImage,
   updateBlogPost,
@@ -221,6 +222,34 @@ blogRouter.get("/images/:id", async (req, res, next) => {
 
 /**
  * @swagger
+ * /api/v1/blog/diseases:
+ *   get:
+ *     summary: List diseases linked to blog posts with post counts
+ *     tags: [Blog]
+ *     parameters:
+ *       - { in: query, name: published, schema: { type: string, enum: ["true", "false", "all"] } }
+ *     responses:
+ *       200:
+ *         description: List of diseases linked to blog posts
+ */
+blogRouter.get("/diseases", async (req, res, next) => {
+  try {
+    const published =
+      req.query.published === "true" ||
+      req.query.published === "false" ||
+      req.query.published === "all"
+        ? req.query.published
+        : undefined;
+    const user = extractOptionalUser(req);
+    const data = await listBlogDiseases(published, user);
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
  * /api/v1/blog:
  *   get:
  *     summary: List blog posts (public published posts, or all/draft posts for Admin)
@@ -231,6 +260,8 @@ blogRouter.get("/images/:id", async (req, res, next) => {
  *       - { in: query, name: search, schema: { type: string } }
  *       - { in: query, name: doctorId, schema: { type: integer } }
  *       - { in: query, name: hospitalId, schema: { type: integer } }
+ *       - { in: query, name: diseaseId, schema: { type: integer } }
+ *       - { in: query, name: diseaseType, schema: { type: string, enum: ["CHRONIC", "ACUTE"] } }
  *       - { in: query, name: mine, schema: { type: string, enum: ["true", "false"] } }
  *       - { in: query, name: published, schema: { type: string, enum: ["true", "false", "all"] } }
  *     responses:
@@ -269,6 +300,7 @@ blogRouter.get("/", async (req, res, next) => {
  *               images: { type: array, items: { type: string } }
  *               doctorId: { type: integer, nullable: true }
  *               hospitalId: { type: integer, nullable: true }
+ *               diseaseId: { type: integer, nullable: true }
  *               published: { type: boolean, default: true }
  *     responses:
  *       201:

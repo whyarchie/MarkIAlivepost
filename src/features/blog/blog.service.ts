@@ -54,6 +54,14 @@ const BLOG_INCLUDE = {
       helplineNumber: true,
     },
   },
+  disease: {
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      description: true,
+    },
+  },
 } as const;
 
 type BlogRecordWithRelations = Prisma.BlogPostGetPayload<{
@@ -79,8 +87,10 @@ function formatBlogPost(post: BlogRecordWithRelations) {
     publishedAt: post.publishedAt,
     doctorId: post.doctorId,
     hospitalId: post.hospitalId,
+    diseaseId: post.diseaseId,
     doctor: post.doctor,
     hospital: post.hospital,
+    disease: post.disease,
     authorRole: post.authorRole,
     authorId: post.authorId,
     readingTimeMinutes: estimateReadingTimeMinutes(post.content),
@@ -123,6 +133,7 @@ async function generateUniqueSlug(title: string): Promise<string> {
 async function validateOptionalAssociations(
   doctorId: number | null | undefined,
   hospitalId: number | null | undefined,
+  diseaseId: number | null | undefined,
 ) {
   if (hospitalId !== undefined && hospitalId !== null) {
     const hospital = await prisma.hospital.findUnique({
@@ -141,6 +152,16 @@ async function validateOptionalAssociations(
     });
     if (!doctor) {
       throw new AppError("Doctor not found", 404);
+    }
+  }
+
+  if (diseaseId !== undefined && diseaseId !== null) {
+    const disease = await prisma.disease.findUnique({
+      where: { id: diseaseId },
+      select: { id: true },
+    });
+    if (!disease) {
+      throw new AppError("Disease not found", 404);
     }
   }
 }
@@ -337,7 +358,8 @@ export async function createBlogPost(
 
   const doctorId = input.doctorId ?? null;
   const hospitalId = input.hospitalId ?? null;
-  await validateOptionalAssociations(doctorId, hospitalId);
+  const diseaseId = input.diseaseId ?? null;
+  await validateOptionalAssociations(doctorId, hospitalId, diseaseId);
 
   const slug = await generateUniqueSlug(input.title);
   const published = input.published ?? true;
@@ -355,6 +377,7 @@ export async function createBlogPost(
         publishedAt,
         doctorId,
         hospitalId,
+        diseaseId,
         authorRole,
         authorId: user.id,
       },
@@ -389,6 +412,12 @@ export async function listBlogPosts(
   if (query.hospitalId) {
     where.hospitalId = query.hospitalId;
   }
+  if (query.diseaseId) {
+    where.diseaseId = query.diseaseId;
+  }
+  if (query.diseaseType) {
+    where.disease = { type: query.diseaseType };
+  }
 
   if (query.search) {
     const searchFilter: Prisma.BlogPostWhereInput[] = [
@@ -396,6 +425,7 @@ export async function listBlogPosts(
       { summary: { contains: query.search, mode: "insensitive" } },
       { doctor: { name: { contains: query.search, mode: "insensitive" } } },
       { hospital: { name: { contains: query.search, mode: "insensitive" } } },
+      { disease: { name: { contains: query.search, mode: "insensitive" } } },
     ];
     if (where.OR) {
       where.AND = [{ OR: where.OR }, { OR: searchFilter }];
@@ -427,6 +457,57 @@ export async function listBlogPosts(
       totalPages: Math.max(1, Math.ceil(total / query.limit)),
     },
   };
+}
+
+export async function listBlogDiseases(
+  publishedFilter?: "true" | "false" | "all",
+  user?: AuthUserType,
+) {
+  const where: Prisma.BlogPostWhereInput = {
+    diseaseId: { not: null },
+  };
+
+  if (user?.role === "Admin" && publishedFilter) {
+    if (publishedFilter === "true") where.published = true;
+    else if (publishedFilter === "false") where.published = false;
+  } else {
+    where.published = true;
+  }
+
+  const grouped = await prisma.blogPost.groupBy({
+    by: ["diseaseId"],
+    where,
+    _count: { id: true },
+  });
+
+  const countByDiseaseId = new Map<number, number>();
+  for (const row of grouped) {
+    if (row.diseaseId !== null) {
+      countByDiseaseId.set(row.diseaseId, row._count.id);
+    }
+  }
+
+  if (countByDiseaseId.size === 0) {
+    return [];
+  }
+
+  const diseases = await prisma.disease.findMany({
+    where: { id: { in: Array.from(countByDiseaseId.keys()) } },
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      description: true,
+    },
+    orderBy: { name: "asc" },
+  });
+
+  return diseases
+    .map((disease) => ({
+      ...disease,
+      postCount: countByDiseaseId.get(disease.id) ?? 0,
+    }))
+    .sort((a, b) => b.postCount - a.postCount || a.name.localeCompare(b.name));
 }
 
 export async function getBlogPostByIdOrSlug(
@@ -468,10 +549,13 @@ export async function updateBlogPost(
     "doctorId" in input ? (input.doctorId ?? null) : existing.doctorId;
   const nextHospitalId =
     "hospitalId" in input ? (input.hospitalId ?? null) : existing.hospitalId;
+  const nextDiseaseId =
+    "diseaseId" in input ? (input.diseaseId ?? null) : existing.diseaseId;
 
   await validateOptionalAssociations(
     "doctorId" in input ? nextDoctorId : undefined,
     "hospitalId" in input ? nextHospitalId : undefined,
+    "diseaseId" in input ? nextDiseaseId : undefined,
   );
 
   let nextContent = existing.content;
@@ -503,6 +587,7 @@ export async function updateBlogPost(
         ...(input.images !== undefined ? { images: nextImages } : {}),
         ...("doctorId" in input ? { doctorId: nextDoctorId } : {}),
         ...("hospitalId" in input ? { hospitalId: nextHospitalId } : {}),
+        ...("diseaseId" in input ? { diseaseId: nextDiseaseId } : {}),
         ...(input.published !== undefined
           ? { published: input.published, publishedAt: nextPublishedAt }
           : {}),

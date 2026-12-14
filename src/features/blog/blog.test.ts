@@ -66,7 +66,7 @@ describe("blog HTML sanitizer", () => {
 });
 
 describe("blog validation schemas", () => {
-  test("accepts blog creation without doctorId or hospitalId (optional)", () => {
+  test("accepts blog creation without doctorId, hospitalId, or diseaseId (optional)", () => {
     const parsed = BlogCreateSchema.parse({
       title: "Post-Discharge Cardiac Recovery",
       summary: "A practical 14-day guide for patients recovering after cardiac procedures.",
@@ -75,11 +75,12 @@ describe("blog validation schemas", () => {
 
     assert.equal(parsed.doctorId, undefined);
     assert.equal(parsed.hospitalId, undefined);
+    assert.equal(parsed.diseaseId, undefined);
     assert.deepEqual(parsed.images, []);
     assert.equal(parsed.published, true);
   });
 
-  test("accepts optional doctorId, hospitalId, and multiple images", () => {
+  test("accepts optional doctorId, hospitalId, diseaseId, and multiple images", () => {
     const parsed = BlogCreateSchema.parse({
       title: "Diabetes Care Protocol",
       summary: "Daily nutrition and glucose monitoring steps recommended by our care team.",
@@ -90,23 +91,27 @@ describe("blog validation schemas", () => {
       ],
       doctorId: 4,
       hospitalId: 2,
+      diseaseId: 7,
       published: false,
     });
 
     assert.equal(parsed.doctorId, 4);
     assert.equal(parsed.hospitalId, 2);
+    assert.equal(parsed.diseaseId, 7);
     assert.equal(parsed.images.length, 2);
     assert.equal(parsed.published, false);
   });
 
-  test("allows clearing doctorId and hospitalId to null on update", () => {
+  test("allows clearing doctorId, hospitalId, and diseaseId to null on update", () => {
     const parsed = BlogUpdateSchema.parse({
       doctorId: null,
       hospitalId: null,
+      diseaseId: null,
     });
 
     assert.equal(parsed.doctorId, null);
     assert.equal(parsed.hospitalId, null);
+    assert.equal(parsed.diseaseId, null);
   });
 
   test("rejects unsafe image URLs and validates presign & query schemas", () => {
@@ -122,11 +127,15 @@ describe("blog validation schemas", () => {
     const query = BlogListQuerySchema.parse({
       page: "2",
       limit: "6",
+      diseaseId: "5",
+      diseaseType: "CHRONIC",
       mine: "true",
       published: "all",
     });
     assert.equal(query.page, 2);
     assert.equal(query.limit, 6);
+    assert.equal(query.diseaseId, 5);
+    assert.equal(query.diseaseType, "CHRONIC");
     assert.equal(query.mine, true);
     assert.equal(query.published, "all");
 
