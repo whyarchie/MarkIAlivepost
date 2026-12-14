@@ -48,6 +48,9 @@ const hospitalFindMany = mock(async (query: any) =>
 const specializationFindUnique = mock(async (query: any): Promise<Record<string, unknown> | null> =>
   query?.where?.id ? { id: query.where.id } : null,
 );
+const patientConditionGroupBy = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
+const diseaseFindMany = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
+const blogPostFindMany = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
 
 mock.module("../../config/prisma", () => ({
   default: {
@@ -64,6 +67,15 @@ mock.module("../../config/prisma", () => ({
     specialization: {
       findUnique: specializationFindUnique,
     },
+    patientCondition: {
+      groupBy: patientConditionGroupBy,
+    },
+    disease: {
+      findMany: diseaseFindMany,
+    },
+    blogPost: {
+      findMany: blogPostFindMany,
+    },
   },
 }));
 
@@ -75,6 +87,7 @@ const {
   GetDoctorByHostpialId,
   getDoctorInformation,
   GetDoctorProfile,
+  GetPublicDoctorProfileByUsername,
   RemoveDoctorFromHospital,
   SearchDoctorForHospital,
   SearchDoctorsForAdmin,
@@ -107,6 +120,12 @@ beforeEach(() => {
   specializationFindUnique.mockImplementation(async (query: any) =>
     query?.where?.id ? { id: query.where.id } : null,
   );
+  patientConditionGroupBy.mockClear();
+  patientConditionGroupBy.mockResolvedValue([]);
+  diseaseFindMany.mockClear();
+  diseaseFindMany.mockResolvedValue([]);
+  blogPostFindMany.mockClear();
+  blogPostFindMany.mockResolvedValue([]);
 });
 
 describe("doctor hospital many-to-many with username and password", () => {
@@ -613,5 +632,75 @@ describe("doctor hospital many-to-many with username and password", () => {
       }).success,
     ).toBe(true);
     expect(DoctorUnlinkSchema.safeParse({ doctorId: "2" }).success).toBe(true);
+  });
+
+  test("GetPublicDoctorProfileByUsername returns anonymized cured conditions without patient details", async () => {
+    doctorFindFirst.mockResolvedValueOnce({
+      id: 12,
+      name: "Dr. Rajesh Sharma",
+      username: "dr.sharma",
+      ...baseDoctorProfile,
+      specialization: {
+        id: 1,
+        name: "Internal Medicine",
+        description: "Adult chronic and acute medical care",
+      },
+      hospitals: [
+        {
+          id: 1,
+          name: "Apollo Care",
+          address: "MG Road",
+          helplineNumber: "1800123456",
+        },
+      ],
+    });
+
+    patientConditionGroupBy.mockResolvedValueOnce([
+      { diseaseId: 10, status: "RECOVERED", _count: { id: 4 } },
+      { diseaseId: 10, status: "STABLE", _count: { id: 2 } },
+      { diseaseId: 11, status: "CRITICAL", _count: { id: 1 } },
+    ]);
+
+    diseaseFindMany.mockResolvedValueOnce([
+      {
+        id: 10,
+        name: "Diabetes Mellitus Type 2",
+        type: "CHRONIC",
+        description: "Blood sugar regulation disorder",
+      },
+      {
+        id: 11,
+        name: "Hypertension",
+        type: "CHRONIC",
+        description: "Elevated blood pressure",
+      },
+    ]);
+
+    const profile = await GetPublicDoctorProfileByUsername("dr.sharma");
+
+    expect(profile.username).toBe("dr.sharma");
+    expect((doctorFindFirst.mock.calls[0]?.[0] as any).select.password).toBeUndefined();
+    expect((doctorFindFirst.mock.calls[0]?.[0] as any).select.patientConditions).toBeUndefined();
+    expect(profile.stats).toEqual({
+      totalCasesTreated: 7,
+      totalCuredCases: 4,
+      uniqueConditionsCured: 1,
+      uniqueConditionsTreated: 2,
+    });
+    expect(profile.curedConditions).toEqual([
+      {
+        id: 10,
+        name: "Diabetes Mellitus Type 2",
+        type: "CHRONIC",
+        description: "Blood sugar regulation disorder",
+        curedCount: 4,
+      },
+    ]);
+    expect(profile.treatedConditions).toHaveLength(2);
+
+    doctorFindFirst.mockResolvedValueOnce(null);
+    await expect(
+      GetPublicDoctorProfileByUsername("missing.doc"),
+    ).rejects.toMatchObject({ statusCode: 404 });
   });
 });

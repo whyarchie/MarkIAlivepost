@@ -451,3 +451,187 @@ export async function getDoctorInformation({
   }
   return doctor;
 }
+
+export async function GetPublicDoctorProfileByUsername(username: string) {
+  const normalizedUsername = username.trim();
+  if (!normalizedUsername) {
+    throw new AppError(COMMON_ERROR.INVALID_DOCTOR, 404);
+  }
+
+  const doctor = await prisma.doctor.findFirst({
+    where: {
+      username: {
+        equals: normalizedUsername,
+        mode: "insensitive",
+      },
+    },
+    select: {
+      ...DOCTOR_PUBLIC_SELECT,
+      hospitals: {
+        select: {
+          id: true,
+          name: true,
+          address: true,
+          helplineNumber: true,
+        },
+        orderBy: { name: "asc" },
+      },
+    },
+  });
+
+  if (!doctor) {
+    throw new AppError("Doctor profile not found", 404);
+  }
+
+  // Fetch published articles separately so a pending blog migration never
+  // breaks the public doctor profile.
+  let blogPosts: Array<{
+    id: number;
+    slug: string;
+    title: string;
+    summary: string;
+    images: string[];
+    publishedAt: Date | null;
+    createdAt: Date;
+    disease: {
+      id: number;
+      name: string;
+      type: "CHRONIC" | "ACUTE";
+    } | null;
+  }> = [];
+
+  try {
+    blogPosts = await prisma.blogPost.findMany({
+      where: {
+        doctorId: doctor.id,
+        published: true,
+      },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        summary: true,
+        images: true,
+        publishedAt: true,
+        createdAt: true,
+        disease: {
+          select: {
+            id: true,
+            name: true,
+            type: true,
+          },
+        },
+      },
+      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+      take: 10,
+    });
+  } catch (err: any) {
+    if (err?.code === "P2022") {
+      const postsWithoutDisease = await prisma.blogPost.findMany({
+        where: {
+          doctorId: doctor.id,
+          published: true,
+        },
+        select: {
+          id: true,
+          slug: true,
+          title: true,
+          summary: true,
+          images: true,
+          publishedAt: true,
+          createdAt: true,
+        },
+        orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+        take: 10,
+      });
+      blogPosts = postsWithoutDisease.map((post) => ({
+        ...post,
+        disease: null,
+      }));
+    } else if (err?.code !== "P2021") {
+      throw err;
+    }
+  }
+
+  // Aggregate condition counts strictly by diseaseId + status so no patient
+  // rows, identifiers, or clinical dates are ever queried or exposed.
+  const conditionGroups = await prisma.patientCondition.groupBy({
+    by: ["diseaseId", "status"],
+    where: { doctorId: doctor.id },
+    _count: { id: true },
+  });
+
+  const countsByDisease = new Map<
+    number,
+    { curedCount: number; totalCount: number }
+  >();
+  let totalCasesTreated = 0;
+  let totalCuredCases = 0;
+
+  for (const row of conditionGroups) {
+    const count = row._count.id;
+    totalCasesTreated += count;
+    if (row.status === "RECOVERED") {
+      totalCuredCases += count;
+    }
+
+    const current = countsByDisease.get(row.diseaseId) ?? {
+      curedCount: 0,
+      totalCount: 0,
+    };
+    current.totalCount += count;
+    if (row.status === "RECOVERED") {
+      current.curedCount += count;
+    }
+    countsByDisease.set(row.diseaseId, current);
+  }
+
+  const diseaseIds = Array.from(countsByDisease.keys());
+  const diseases = diseaseIds.length
+    ? await prisma.disease.findMany({
+        where: { id: { in: diseaseIds } },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          description: true,
+        },
+      })
+    : [];
+
+  const treatedConditions = diseases
+    .map((disease) => {
+      const counts = countsByDisease.get(disease.id) ?? {
+        curedCount: 0,
+        totalCount: 0,
+      };
+      return {
+        ...disease,
+        curedCount: counts.curedCount,
+        totalCount: counts.totalCount,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.curedCount - a.curedCount ||
+        b.totalCount - a.totalCount ||
+        a.name.localeCompare(b.name),
+    );
+
+  const curedConditions = treatedConditions
+    .filter((item) => item.curedCount > 0)
+    .map(({ totalCount: _totalCount, ...item }) => item);
+
+  return {
+    ...doctor,
+    blogPosts,
+    stats: {
+      totalCasesTreated,
+      totalCuredCases,
+      uniqueConditionsCured: curedConditions.length,
+      uniqueConditionsTreated: treatedConditions.length,
+    },
+    curedConditions,
+    treatedConditions,
+  };
+}

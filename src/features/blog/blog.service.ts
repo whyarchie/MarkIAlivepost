@@ -64,9 +64,37 @@ const BLOG_INCLUDE = {
   },
 } as const;
 
+const BLOG_LEGACY_SELECT = {
+  id: true,
+  slug: true,
+  title: true,
+  summary: true,
+  content: true,
+  images: true,
+  published: true,
+  publishedAt: true,
+  doctorId: true,
+  hospitalId: true,
+  doctor: BLOG_INCLUDE.doctor,
+  hospital: BLOG_INCLUDE.hospital,
+  authorRole: true,
+  authorId: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 type BlogRecordWithRelations = Prisma.BlogPostGetPayload<{
   include: typeof BLOG_INCLUDE;
 }>;
+
+type LegacyBlogRecord = Prisma.BlogPostGetPayload<{
+  select: typeof BLOG_LEGACY_SELECT;
+}>;
+
+function isMissingColumnOrTableError(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return code === "P2022" || code === "P2021";
+}
 
 export function requireAdminAuthor(user: AuthUserType): BlogAuthorRoleValue {
   if (user.role !== "Admin") {
@@ -75,7 +103,11 @@ export function requireAdminAuthor(user: AuthUserType): BlogAuthorRoleValue {
   return "ADMIN";
 }
 
-function formatBlogPost(post: BlogRecordWithRelations) {
+function formatBlogPost(
+  post:
+    | BlogRecordWithRelations
+    | (LegacyBlogRecord & { diseaseId: null; disease: null }),
+) {
   return {
     id: post.id,
     slug: post.slug,
@@ -395,58 +427,101 @@ export async function listBlogPosts(
   query: BlogListQuery,
   user?: AuthUserType,
 ) {
-  const where: Prisma.BlogPostWhereInput = {};
+  const buildWhere = (includeDiseaseSearch: boolean): Prisma.BlogPostWhereInput => {
+    const w: Prisma.BlogPostWhereInput = {};
 
-  if (user?.role === "Admin" && query.published) {
-    if (query.published === "true") where.published = true;
-    else if (query.published === "false") where.published = false;
-  } else if (user?.role === "Admin" && query.mine) {
-    // Admin viewing the blog console sees both published and draft posts.
-  } else {
-    where.published = true;
-  }
-
-  if (query.doctorId) {
-    where.doctorId = query.doctorId;
-  }
-  if (query.hospitalId) {
-    where.hospitalId = query.hospitalId;
-  }
-  if (query.diseaseId) {
-    where.diseaseId = query.diseaseId;
-  }
-  if (query.diseaseType) {
-    where.disease = { type: query.diseaseType };
-  }
-
-  if (query.search) {
-    const searchFilter: Prisma.BlogPostWhereInput[] = [
-      { title: { contains: query.search, mode: "insensitive" } },
-      { summary: { contains: query.search, mode: "insensitive" } },
-      { doctor: { name: { contains: query.search, mode: "insensitive" } } },
-      { hospital: { name: { contains: query.search, mode: "insensitive" } } },
-      { disease: { name: { contains: query.search, mode: "insensitive" } } },
-    ];
-    if (where.OR) {
-      where.AND = [{ OR: where.OR }, { OR: searchFilter }];
-      delete where.OR;
+    if (user?.role === "Admin" && query.published) {
+      if (query.published === "true") w.published = true;
+      else if (query.published === "false") w.published = false;
+    } else if (user?.role === "Admin" && query.mine) {
+      // Admin viewing the blog console sees both published and draft posts.
     } else {
-      where.OR = searchFilter;
+      w.published = true;
     }
-  }
 
+    if (query.doctorId) {
+      w.doctorId = query.doctorId;
+    }
+    if (query.hospitalId) {
+      w.hospitalId = query.hospitalId;
+    }
+    if (includeDiseaseSearch) {
+      if (query.diseaseId) {
+        w.diseaseId = query.diseaseId;
+      }
+      if (query.diseaseType) {
+        w.disease = { type: query.diseaseType };
+      }
+    }
+
+    if (query.search) {
+      const searchFilter: Prisma.BlogPostWhereInput[] = [
+        { title: { contains: query.search, mode: "insensitive" } },
+        { summary: { contains: query.search, mode: "insensitive" } },
+        { doctor: { name: { contains: query.search, mode: "insensitive" } } },
+        { hospital: { name: { contains: query.search, mode: "insensitive" } } },
+        ...(includeDiseaseSearch
+          ? [{ disease: { name: { contains: query.search, mode: "insensitive" as const } } }]
+          : []),
+      ];
+      w.OR = searchFilter;
+    }
+
+    return w;
+  };
+
+  const where = buildWhere(true);
   const skip = (query.page - 1) * query.limit;
 
-  const [total, posts] = await Promise.all([
-    prisma.blogPost.count({ where }),
-    prisma.blogPost.findMany({
-      where,
-      include: BLOG_INCLUDE,
-      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-      skip,
-      take: query.limit,
-    }),
-  ]);
+  let total: number;
+  let posts: Array<
+    BlogRecordWithRelations | (LegacyBlogRecord & { diseaseId: null; disease: null })
+  >;
+
+  try {
+    [total, posts] = await Promise.all([
+      prisma.blogPost.count({ where }),
+      prisma.blogPost.findMany({
+        where,
+        include: BLOG_INCLUDE,
+        orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+        skip,
+        take: query.limit,
+      }),
+    ]);
+  } catch (err) {
+    if (!isMissingColumnOrTableError(err)) {
+      throw err;
+    }
+    if (query.diseaseId || query.diseaseType) {
+      return {
+        blogs: [],
+        pagination: {
+          page: query.page,
+          limit: query.limit,
+          total: 0,
+          totalPages: 1,
+        },
+      };
+    }
+    const legacyWhere = buildWhere(false);
+    const [legacyTotal, legacyPosts] = await Promise.all([
+      prisma.blogPost.count({ where: legacyWhere }),
+      prisma.blogPost.findMany({
+        where: legacyWhere,
+        select: BLOG_LEGACY_SELECT,
+        orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+        skip,
+        take: query.limit,
+      }),
+    ]);
+    total = legacyTotal;
+    posts = legacyPosts.map((post) => ({
+      ...post,
+      diseaseId: null,
+      disease: null,
+    }));
+  }
 
   return {
     blogs: posts.map(formatBlogPost),
@@ -474,17 +549,23 @@ export async function listBlogDiseases(
     where.published = true;
   }
 
-  const grouped = await prisma.blogPost.groupBy({
-    by: ["diseaseId"],
-    where,
-    _count: { id: true },
-  });
-
   const countByDiseaseId = new Map<number, number>();
-  for (const row of grouped) {
-    if (row.diseaseId !== null) {
-      countByDiseaseId.set(row.diseaseId, row._count.id);
+  try {
+    const grouped = await prisma.blogPost.groupBy({
+      by: ["diseaseId"],
+      where,
+      _count: { id: true },
+    });
+    for (const row of grouped) {
+      if (row.diseaseId !== null) {
+        countByDiseaseId.set(row.diseaseId, row._count.id);
+      }
     }
+  } catch (err) {
+    if (isMissingColumnOrTableError(err)) {
+      return [];
+    }
+    throw err;
   }
 
   if (countByDiseaseId.size === 0) {
@@ -515,10 +596,30 @@ export async function getBlogPostByIdOrSlug(
   user?: AuthUserType,
 ) {
   const numericId = /^\d+$/.test(idOrSlug) ? Number(idOrSlug) : null;
-  const post = await prisma.blogPost.findUnique({
-    where: numericId ? { id: numericId } : { slug: idOrSlug },
-    include: BLOG_INCLUDE,
-  });
+  const where = numericId ? { id: numericId } : { slug: idOrSlug };
+
+  let post:
+    | BlogRecordWithRelations
+    | (LegacyBlogRecord & { diseaseId: null; disease: null })
+    | null;
+
+  try {
+    post = await prisma.blogPost.findUnique({
+      where,
+      include: BLOG_INCLUDE,
+    });
+  } catch (err) {
+    if (!isMissingColumnOrTableError(err)) {
+      throw err;
+    }
+    const legacyPost = await prisma.blogPost.findUnique({
+      where,
+      select: BLOG_LEGACY_SELECT,
+    });
+    post = legacyPost
+      ? { ...legacyPost, diseaseId: null, disease: null }
+      : null;
+  }
 
   if (!post) {
     throw new AppError("Blog post not found", 404);

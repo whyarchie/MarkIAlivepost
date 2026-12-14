@@ -230,6 +230,16 @@ export const DoctorUnlinkSchema = z.object({
   hospitalId: positiveHospitalIdSchema.optional(),
 });
 
+export const DoctorUsernameParamSchema = z
+  .string()
+  .trim()
+  .min(1, "Doctor username is required")
+  .max(60, "Username too long")
+  .regex(
+    /^[a-zA-Z0-9_.]+$/,
+    "Username can only contain letters, numbers, underscores, and dots",
+  );
+
 export type DoctorSchemaCreate = z.infer<typeof DoctorSchema>;
 export type AdminDoctorCreateInput = z.infer<typeof AdminDoctorCreateSchema>;
 export type DoctorCreateInput = AdminDoctorCreateInput;

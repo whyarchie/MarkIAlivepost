@@ -11,6 +11,7 @@ import {
   DoctorSchema,
   DoctorSelfUpdateSchema,
   DoctorUnlinkSchema,
+  DoctorUsernameParamSchema,
 } from "./doctor.schema";
 import {
   AssignDoctorToHospital,
@@ -20,6 +21,7 @@ import {
   GetDoctorByHostpialId,
   getDoctorInformation,
   GetDoctorProfile,
+  GetPublicDoctorProfileByUsername,
   RemoveDoctorFromHospital,
   SearchDoctorForHospital,
   SearchDoctorsForAdmin,
@@ -679,6 +681,71 @@ doctorRouter.get(
       next(error);
     }
   },
+);
+
+async function handlePublicDoctorProfile(
+  rawUsername: unknown,
+  res: express.Response,
+  next: express.NextFunction,
+) {
+  try {
+    const username = DoctorUsernameParamSchema.parse(rawUsername);
+    const data = await GetPublicDoctorProfileByUsername(username);
+    res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * @swagger
+ * /api/v1/doctor/public/{username}:
+ *   get:
+ *     summary: Get a doctor's public profile by username without authentication
+ *     description: Returns public profile details, experience, affiliated hospitals, published blog posts, and anonymized counts of cured/treated medical conditions without exposing any patient details.
+ *     tags: [Doctors]
+ *     parameters:
+ *       - in: path
+ *         name: username
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "dr.sharma"
+ *     responses:
+ *       200:
+ *         description: Public doctor profile
+ *       404:
+ *         description: Doctor profile not found
+ */
+doctorRouter.get("/public/:username", (req, res, next) =>
+  handlePublicDoctorProfile(req.params.username, res, next),
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/{username}:
+ *   get:
+ *     summary: Get a doctor's public profile by username without authentication
+ *     description: Returns public profile details, experience, affiliated hospitals, published blog posts, and anonymized counts of cured/treated medical conditions without exposing any patient details.
+ *     tags: [Doctors]
+ *     parameters:
+ *       - in: path
+ *         name: username
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "dr.sharma"
+ *     responses:
+ *       200:
+ *         description: Public doctor profile
+ *       404:
+ *         description: Doctor profile not found
+ */
+doctorRouter.get("/:username", (req, res, next) =>
+  handlePublicDoctorProfile(req.params.username, res, next),
 );
 
 export default doctorRouter;
