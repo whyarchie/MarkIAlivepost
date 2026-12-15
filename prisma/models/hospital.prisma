@@ -14,6 +14,7 @@ model Hospital {
     patientCondition  PatientCondition[]
     blogPosts         BlogPost[]
     doctorVideos      DoctorVideo[]
+    bookings          HospitalBooking[]
     aiOverview        HospitalAiOverview?
     createdAt         DateTime           @default(now())
     updatedAt         DateTime           @updatedAt
@@ -86,8 +87,40 @@ model Doctor {
     blogPosts          BlogPost[]
     videos             DoctorVideo[]
     videoFiles         DoctorVideoFile[]
+    bookings           HospitalBooking[]
     createdAt          DateTime           @default(now())
     updatedAt          DateTime           @updatedAt
+}
+
+enum BookingStatus {
+    PENDING
+    CONFIRMED
+    COMPLETED
+    CANCELLED
+}
+
+model HospitalBooking {
+    id            Int           @id @default(autoincrement())
+    bookingCode   String        @unique
+    hospitalId    Int
+    hospital      Hospital      @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+    doctorId      Int?
+    doctor        Doctor?       @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+    patientId     Int?
+    patient       Patient?      @relation(fields: [patientId], references: [id], onDelete: SetNull)
+    patientName   String
+    mobileNumber  String
+    preferredDate DateTime      @db.Date
+    timeSlot      String
+    reason        String?
+    status        BookingStatus @default(PENDING)
+    hospitalNotes String?
+    createdAt     DateTime      @default(now())
+    updatedAt     DateTime      @updatedAt
+
+    @@index([hospitalId, status, preferredDate])
+    @@index([doctorId])
+    @@index([mobileNumber])
 }
 
 enum DoctorVideoSource {

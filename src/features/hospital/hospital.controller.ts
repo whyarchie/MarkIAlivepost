@@ -2,6 +2,17 @@ import express from "express";
 import { AuthUser, requireRole } from "../../middleware/Auth";
 import { HospitalLoginSchema, HospitalSchema, HospitalUpdateSchema, HospitalDeletePatientSchema, HospitalVerifyPaymentSchema, HospitalConditionRecommendationSchema, HospitalPublicIdentifierSchema } from "./hospital.schema";
 import { GetAllHospitals, GetHospitalById, GetHospitalProfile, GetPatientMedicineForHospital, GetPublicHospitalProfile, HospitalAddBalance, HospitalCreate, HospitalDeletePatient, HospitalLogin, HospitalPaymentWebhook, HospitalUpdate, HospitalVerifyPayment, SearchHospital, UpdateConditionRecommendation } from "./hospital.service";
+import {
+  HospitalBookingIdParamSchema,
+  HospitalBookingListQuerySchema,
+  HospitalBookingUpdateStatusSchema,
+  PublicBookingCreateSchema,
+} from "./hospitalBooking.schema";
+import {
+  createPublicHospitalBooking,
+  listHospitalBookings,
+  updateHospitalBookingStatus,
+} from "./hospitalBooking.service";
 import HashPassword from "../../utils/hashUtils";
 import { success } from "zod";
 import { AppError } from "../../utils/AppError";
@@ -215,6 +226,105 @@ hospitalRouter.get("/public/:identifier", async (req, res, next) => {
     next(error);
   }
 });
+
+/**
+ * @swagger
+ * /api/v1/hospital/public/{identifier}/bookings:
+ *   post:
+ *     summary: Book an appointment at a hospital from its public profile (no authentication required)
+ *     tags: [Hospitals]
+ *     parameters:
+ *       - in: path
+ *         name: identifier
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       201:
+ *         description: Booking request submitted
+ *       404:
+ *         description: Hospital or doctor not found
+ *       409:
+ *         description: Duplicate pending booking for the same slot
+ */
+hospitalRouter.post("/public/:identifier/bookings", async (req, res, next) => {
+  try {
+    const identifier = HospitalPublicIdentifierSchema.parse(
+      req.params.identifier,
+    );
+    const input = PublicBookingCreateSchema.parse(req.body);
+    const data = await createPublicHospitalBooking(identifier, input);
+    res.status(201).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/hospital/bookings:
+ *   get:
+ *     summary: List appointment bookings for the authenticated hospital
+ *     tags: [Hospitals]
+ *     security:
+ *       - cookieAuth: []
+ *     responses:
+ *       200:
+ *         description: Paginated hospital bookings and status counts
+ */
+hospitalRouter.get(
+  "/bookings",
+  AuthUser,
+  requireRole("Hospital"),
+  async (req, res, next) => {
+    try {
+      const user = req.user!;
+      const query = HospitalBookingListQuerySchema.parse(req.query);
+      const data = await listHospitalBookings(user.id, query);
+      res.status(200).json({
+        success: true,
+        data,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/hospital/bookings/{bookingId}/status:
+ *   patch:
+ *     summary: Update a booking status or add hospital notes (Hospital auth required)
+ *     tags: [Hospitals]
+ *     security:
+ *       - cookieAuth: []
+ *     responses:
+ *       200:
+ *         description: Updated booking
+ */
+hospitalRouter.patch(
+  "/bookings/:bookingId/status",
+  AuthUser,
+  requireRole("Hospital"),
+  async (req, res, next) => {
+    try {
+      const user = req.user!;
+      const bookingId = HospitalBookingIdParamSchema.parse(req.params.bookingId);
+      const input = HospitalBookingUpdateStatusSchema.parse(req.body);
+      const data = await updateHospitalBookingStatus(user.id, bookingId, input);
+      res.status(200).json({
+        success: true,
+        data,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 
 /**
  * @swagger
