@@ -19,6 +19,7 @@ const DOCTOR_PUBLIC_SELECT = {
   username: true,
   yoe: true,
   about: true,
+  profileImage: true,
   education: true,
   specializationId: true,
   specialization: {
@@ -130,6 +131,9 @@ export async function CreateDoctor(
         contactEmail: data.contactEmail,
         contactNumber: data.contactNumber,
         ...(data.about !== undefined ? { about: data.about } : {}),
+        ...(data.profileImage !== undefined
+          ? { profileImage: data.profileImage }
+          : {}),
         ...(data.languages !== undefined ? { languages: data.languages } : {}),
         ...(data.consultationFee !== undefined
           ? { consultationFee: data.consultationFee }
@@ -238,6 +242,39 @@ export async function UpdateDoctorProfile(
     }
     throw error;
   }
+}
+
+export async function UpdateDoctorProfileImage(
+  user: AuthUserType,
+  doctorId: number,
+  profileImage: string | null,
+) {
+  if (user.role === "Doctor" && user.id !== doctorId) {
+    throw new AppError(
+      "Doctors can only update their own profile picture",
+      403,
+    );
+  }
+
+  if (user.role === "Hospital") {
+    const linked = await prisma.doctor.findFirst({
+      where: {
+        id: doctorId,
+        hospitals: { some: { id: user.id } },
+      },
+      select: { id: true },
+    });
+    if (!linked) {
+      throw new AppError(
+        "Doctor not found or not linked to your hospital",
+        404,
+      );
+    }
+  } else if (user.role !== "Admin" && user.role !== "Doctor") {
+    throw new AppError("You do not have permission to perform this action", 403);
+  }
+
+  return UpdateDoctorProfile(doctorId, { profileImage });
 }
 
 export async function AssignDoctorToHospital(
@@ -472,6 +509,7 @@ export async function GetPublicDoctorProfileByUsername(username: string) {
           id: true,
           name: true,
           userId: true,
+          logoUrl: true,
           address: true,
           helplineNumber: true,
         },

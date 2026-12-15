@@ -8,6 +8,7 @@ import {
   AdminDoctorUpdateSchema,
   DoctorAssignSchema,
   DoctorLoginSchema,
+  DoctorProfileImageUpdateSchema,
   DoctorSchema,
   DoctorSelfUpdateSchema,
   DoctorUnlinkSchema,
@@ -34,7 +35,16 @@ import {
   SearchDoctorForHospital,
   SearchDoctorsForAdmin,
   UpdateDoctorProfile,
+  UpdateDoctorProfileImage,
 } from "./doctor.service";
+import {
+  ProfileMediaFileIdParamSchema,
+  ProfileMediaPresignSchema,
+  confirmProfileMedia,
+  getProfileMediaForServing,
+  presignProfileMedia,
+  uploadProfileMedia,
+} from "../hospital/profileMedia.service";
 import {
   confirmDoctorVideoFile,
   createDoctorVideo,
@@ -696,6 +706,144 @@ doctorRouter.get(
         success: true,
         data: result,
       });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/media/upload:
+ *   post:
+ *     summary: Upload a doctor profile picture to object storage (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     responses:
+ *       201:
+ *         description: Uploaded doctor profile picture URL
+ */
+doctorRouter.post(
+  "/media/upload",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  express.raw({
+    type: [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ],
+    limit: "11mb",
+  }),
+  async (req, res, next) => {
+    try {
+      const contentType = req.get("content-type") || "";
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        throw new AppError(
+          "Provide a valid image binary payload with Content-Type image/jpeg, image/png, image/webp, GIF, or AVIF",
+          400,
+        );
+      }
+
+      const rawDoctorId = req.query.doctorId ?? req.get("x-doctor-id");
+      const ownerId =
+        rawDoctorId !== undefined && rawDoctorId !== ""
+          ? Number(rawDoctorId)
+          : undefined;
+      if (
+        ownerId !== undefined &&
+        (!Number.isInteger(ownerId) || ownerId <= 0)
+      ) {
+        throw new AppError("doctorId must be a positive integer", 400);
+      }
+
+      const fileNameHeader = req.get("x-file-name");
+      const fileName = fileNameHeader
+        ? decodeURIComponent(fileNameHeader)
+        : undefined;
+
+      const data = await uploadProfileMedia(req.user!, {
+        scope: "DOCTOR_AVATAR",
+        ownerId,
+        buffer: body,
+        mimeType: contentType,
+        fileName,
+      });
+
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+doctorRouter.post(
+  "/media/presign",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const input = ProfileMediaPresignSchema.parse({
+        ...req.body,
+        scope: "DOCTOR_AVATAR",
+      });
+      const data = await presignProfileMedia(req.user!, input);
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+doctorRouter.post(
+  "/media/file/:id/confirm",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const fileId = ProfileMediaFileIdParamSchema.parse(req.params.id);
+      const data = await confirmProfileMedia(req.user!, fileId);
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+doctorRouter.get("/media/file/:id", async (req, res, next) => {
+  try {
+    const fileId = ProfileMediaFileIdParamSchema.parse(req.params.id);
+    const delivery = await getProfileMediaForServing(fileId, [
+      "DOCTOR_AVATAR",
+    ]);
+    res.setHeader("Cache-Control", "private, max-age=60");
+    res.redirect(302, delivery.url);
+  } catch (error) {
+    next(error);
+  }
+});
+
+doctorRouter.patch(
+  "/:doctorId/profile-image",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const doctorId = Number(req.params.doctorId);
+      if (!Number.isInteger(doctorId) || doctorId <= 0) {
+        throw new AppError(COMMON_ERROR.INVALID_DOCTOR, 400);
+      }
+      const { profileImage } = DoctorProfileImageUpdateSchema.parse(req.body);
+      const data = await UpdateDoctorProfileImage(
+        req.user!,
+        doctorId,
+        profileImage,
+      );
+      res.status(200).json({ success: true, data });
     } catch (error) {
       next(error);
     }

@@ -7,7 +7,7 @@ import { AppError } from "../../utils/AppError";
 import jwtTokenSigner from "../../utils/jwttokensigner";
 import { getRazorpay } from "../../utils/razorpay";
 import { HardDeletePatient } from "../patient/patient.service";
-import type { HospitalConditionRecommendation, HospitalCreate, HospitalLogin, HospitalUpdate, HospitalVerifyPayment } from "./hospital.schema";
+import type { HospitalConditionRecommendation, HospitalCreate, HospitalLogin, HospitalSelfUpdate, HospitalUpdate, HospitalVerifyPayment } from "./hospital.schema";
 import bcrypt from "bcrypt"
 import { deleteStoredChatObjectsForConditions } from "../chat/chat.service";
 
@@ -122,6 +122,9 @@ const HOSPITAL_PROFILE_SELECT = {
   userId: true,
   perDayPatientCost: true,
   balance: true,
+  logoUrl: true,
+  facilities: true,
+  images: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -146,6 +149,29 @@ export async function GetAllHospitals() {
     select: HOSPITAL_PROFILE_SELECT,
     orderBy: { name: "asc" },
   });
+}
+
+// Hospital updates its own public profile media & facilities.
+export async function UpdateOwnHospitalProfile(
+  hospitalId: number,
+  data: HospitalSelfUpdate,
+) {
+  const updates = Object.fromEntries(
+    Object.entries(data).filter(([, value]) => value !== undefined),
+  );
+
+  try {
+    return await prisma.hospital.update({
+      where: { id: hospitalId },
+      data: updates,
+      select: HOSPITAL_PROFILE_SELECT,
+    });
+  } catch (error: any) {
+    if (error?.code === "P2025") {
+      throw new AppError("Hospital not found", 404);
+    }
+    throw error;
+  }
 }
 
 export async function GetPublicHospitalProfile(identifier: string) {
@@ -174,6 +200,9 @@ export async function GetPublicHospitalProfile(identifier: string) {
       userId: true,
       address: true,
       helplineNumber: true,
+      logoUrl: true,
+      facilities: true,
+      images: true,
       createdAt: true,
       doctor: {
         select: {
@@ -182,6 +211,7 @@ export async function GetPublicHospitalProfile(identifier: string) {
           username: true,
           yoe: true,
           about: true,
+          profileImage: true,
           education: true,
           gender: true,
           languages: true,

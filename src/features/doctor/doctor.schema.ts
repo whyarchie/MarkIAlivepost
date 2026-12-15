@@ -64,6 +64,32 @@ const doctorAboutSchema = z
   .min(10, "About section must be at least 10 characters")
   .max(2000, "About section cannot exceed 2000 characters");
 
+const DOCTOR_MEDIA_PATH_REGEX =
+  /^\/api\/v1\/doctor\/media\/file\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isSafeDoctorProfileImageUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (DOCTOR_MEDIA_PATH_REGEX.test(trimmed)) return true;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const doctorProfileImageSchema = z.preprocess(
+  (val) => (val === "" ? null : val),
+  z
+    .string()
+    .trim()
+    .max(1000, "Profile image URL is too long")
+    .refine((val) => isSafeDoctorProfileImageUrl(val), {
+      message:
+        "Profile image must be an uploaded doctor image path or http(s) URL",
+    }),
+);
+
 const doctorEducationSchema = z
   .array(DoctorEducationEnum, {
     message: "Education must be an array of qualifications",
@@ -118,6 +144,7 @@ const positiveHospitalIdSchema = z.coerce
 const doctorProfileCreateFields = {
   yoe: doctorYoeSchema,
   about: doctorAboutSchema.optional(),
+  profileImage: doctorProfileImageSchema.nullable().optional(),
   education: doctorEducationSchema,
   specializationId: positiveSpecializationIdSchema,
   gender: DoctorGenderEnum,
@@ -132,6 +159,7 @@ const doctorProfileUpdateFields = {
   name: doctorNameSchema.optional(),
   yoe: doctorYoeSchema.optional(),
   about: doctorAboutSchema.nullable().optional(),
+  profileImage: doctorProfileImageSchema.nullable().optional(),
   education: doctorEducationSchema.optional(),
   specializationId: positiveSpecializationIdSchema.optional(),
   gender: DoctorGenderEnum.optional(),
@@ -239,6 +267,10 @@ export const DoctorUsernameParamSchema = z
     /^[a-zA-Z0-9_.]+$/,
     "Username can only contain letters, numbers, underscores, and dots",
   );
+
+export const DoctorProfileImageUpdateSchema = z.object({
+  profileImage: doctorProfileImageSchema.nullable(),
+});
 
 export type DoctorSchemaCreate = z.infer<typeof DoctorSchema>;
 export type AdminDoctorCreateInput = z.infer<typeof AdminDoctorCreateSchema>;

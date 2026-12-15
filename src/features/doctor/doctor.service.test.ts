@@ -23,6 +23,7 @@ const doctorCreate = mock(async (query: any) => ({
   username: query.data.username,
   yoe: query.data.yoe,
   about: query.data.about ?? null,
+  profileImage: query.data.profileImage ?? null,
   education: query.data.education,
   specializationId: query.data.specializationId,
   specialization: { id: query.data.specializationId, name: "Internal Medicine", description: null },
@@ -149,6 +150,7 @@ describe("doctor hospital many-to-many with username and password", () => {
       name: "Dr. Shivam",
       username: "dr.shivam",
       ...baseDoctorProfile,
+      profileImage: null,
       specialization: { id: 1, name: "Internal Medicine", description: null },
       hospitals: [],
     });

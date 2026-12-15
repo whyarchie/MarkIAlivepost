@@ -7,6 +7,9 @@ model Hospital {
     address           String
     perDayPatientCost Int                @default(100)
     balance           Int                @default(0)
+    logoUrl           String?
+    facilities        String[]           @default([])
+    images            String[]           @default([])
     order             Order[]
     userId            String             @unique
     password          String
@@ -73,6 +76,7 @@ model Doctor {
     password           String
     yoe                Int
     about              String?
+    profileImage       String?
     education          DoctorEducation[]
     specializationId   Int
     specialization     Specialization     @relation(fields: [specializationId], references: [id])
@@ -121,6 +125,35 @@ model HospitalBooking {
     @@index([hospitalId, status, preferredDate])
     @@index([doctorId])
     @@index([mobileNumber])
+}
+
+enum ProfileMediaScope {
+    DOCTOR_AVATAR
+    HOSPITAL_LOGO
+    HOSPITAL_GALLERY
+}
+
+enum ProfileMediaStatus {
+    PENDING
+    UPLOADED
+}
+
+model ProfileMediaFile {
+    id             String             @id @default(uuid())
+    scope          ProfileMediaScope
+    ownerId        Int?
+    uploadedByRole BlogAuthorRole
+    uploadedById   Int
+    status         ProfileMediaStatus @default(PENDING)
+    storageKey     String             @unique
+    originalName   String
+    mimeType       String
+    byteSize       Int
+    expiresAt      DateTime
+    createdAt      DateTime           @default(now())
+
+    @@index([scope, ownerId])
+    @@index([status, expiresAt])
 }
 
 enum DoctorVideoSource {

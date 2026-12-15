@@ -1,7 +1,15 @@
 import express from "express";
 import { AuthUser, requireRole } from "../../middleware/Auth";
-import { HospitalLoginSchema, HospitalSchema, HospitalUpdateSchema, HospitalDeletePatientSchema, HospitalVerifyPaymentSchema, HospitalConditionRecommendationSchema, HospitalPublicIdentifierSchema } from "./hospital.schema";
-import { GetAllHospitals, GetHospitalById, GetHospitalProfile, GetPatientMedicineForHospital, GetPublicHospitalProfile, HospitalAddBalance, HospitalCreate, HospitalDeletePatient, HospitalLogin, HospitalPaymentWebhook, HospitalUpdate, HospitalVerifyPayment, SearchHospital, UpdateConditionRecommendation } from "./hospital.service";
+import { HospitalLoginSchema, HospitalSchema, HospitalSelfUpdateSchema, HospitalUpdateSchema, HospitalDeletePatientSchema, HospitalVerifyPaymentSchema, HospitalConditionRecommendationSchema, HospitalPublicIdentifierSchema } from "./hospital.schema";
+import { GetAllHospitals, GetHospitalById, GetHospitalProfile, GetPatientMedicineForHospital, GetPublicHospitalProfile, HospitalAddBalance, HospitalCreate, HospitalDeletePatient, HospitalLogin, HospitalPaymentWebhook, HospitalUpdate, HospitalVerifyPayment, SearchHospital, UpdateConditionRecommendation, UpdateOwnHospitalProfile } from "./hospital.service";
+import {
+  ProfileMediaFileIdParamSchema,
+  ProfileMediaPresignSchema,
+  confirmProfileMedia,
+  getProfileMediaForServing,
+  presignProfileMedia,
+  uploadProfileMedia,
+} from "./profileMedia.service";
 import {
   HospitalBookingIdParamSchema,
   HospitalBookingListQuerySchema,
@@ -356,6 +364,151 @@ hospitalRouter.get("/me", AuthUser, requireRole("Hospital"), async (req, res, ne
       success: true,
       data: hospital,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/hospital/me:
+ *   patch:
+ *     summary: Update the authenticated hospital's logo, facilities, and gallery images (Hospital auth required)
+ *     tags: [Hospitals]
+ *     security:
+ *       - cookieAuth: []
+ *     responses:
+ *       200:
+ *         description: Updated hospital profile
+ */
+hospitalRouter.patch("/me", AuthUser, requireRole("Hospital"), async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const safeData = HospitalSelfUpdateSchema.parse(req.body);
+    const hospital = await UpdateOwnHospitalProfile(user.id, safeData);
+    res.status(200).json({
+      success: true,
+      data: hospital,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+hospitalRouter.post(
+  "/media/upload",
+  AuthUser,
+  requireRole("Admin", "Hospital"),
+  express.raw({
+    type: [
+      "image/jpeg",
+      "image/jpg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ],
+    limit: "11mb",
+  }),
+  async (req, res, next) => {
+    try {
+      const contentType = req.get("content-type") || "";
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        throw new AppError(
+          "Provide a valid image binary payload with Content-Type image/jpeg, image/png, image/webp, GIF, or AVIF",
+          400,
+        );
+      }
+
+      const rawScope = String(
+        req.query.scope ?? req.get("x-media-scope") ?? "HOSPITAL_GALLERY",
+      ).toUpperCase();
+      if (rawScope !== "HOSPITAL_LOGO" && rawScope !== "HOSPITAL_GALLERY") {
+        throw new AppError(
+          "scope must be HOSPITAL_LOGO or HOSPITAL_GALLERY",
+          400,
+        );
+      }
+
+      const rawHospitalId = req.query.hospitalId ?? req.get("x-hospital-id");
+      const ownerId =
+        rawHospitalId !== undefined && rawHospitalId !== ""
+          ? Number(rawHospitalId)
+          : undefined;
+      if (
+        ownerId !== undefined &&
+        (!Number.isInteger(ownerId) || ownerId <= 0)
+      ) {
+        throw new AppError("hospitalId must be a positive integer", 400);
+      }
+
+      const fileNameHeader = req.get("x-file-name");
+      const fileName = fileNameHeader
+        ? decodeURIComponent(fileNameHeader)
+        : undefined;
+
+      const data = await uploadProfileMedia(req.user!, {
+        scope: rawScope,
+        ownerId,
+        buffer: body,
+        mimeType: contentType,
+        fileName,
+      });
+
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+hospitalRouter.post(
+  "/media/presign",
+  AuthUser,
+  requireRole("Admin", "Hospital"),
+  async (req, res, next) => {
+    try {
+      const scope =
+        req.body?.scope === "HOSPITAL_LOGO"
+          ? "HOSPITAL_LOGO"
+          : "HOSPITAL_GALLERY";
+      const input = ProfileMediaPresignSchema.parse({
+        ...req.body,
+        scope,
+      });
+      const data = await presignProfileMedia(req.user!, input);
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+hospitalRouter.post(
+  "/media/file/:id/confirm",
+  AuthUser,
+  requireRole("Admin", "Hospital"),
+  async (req, res, next) => {
+    try {
+      const fileId = ProfileMediaFileIdParamSchema.parse(req.params.id);
+      const data = await confirmProfileMedia(req.user!, fileId);
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+hospitalRouter.get("/media/file/:id", async (req, res, next) => {
+  try {
+    const fileId = ProfileMediaFileIdParamSchema.parse(req.params.id);
+    const delivery = await getProfileMediaForServing(fileId, [
+      "HOSPITAL_LOGO",
+      "HOSPITAL_GALLERY",
+    ]);
+    res.setHeader("Cache-Control", "private, max-age=60");
+    res.redirect(302, delivery.url);
   } catch (error) {
     next(error);
   }

@@ -36,6 +36,7 @@ const BLOG_INCLUDE = {
       username: true,
       yoe: true,
       about: true,
+      profileImage: true,
       education: true,
       gender: true,
       specialization: {
@@ -50,6 +51,7 @@ const BLOG_INCLUDE = {
     select: {
       id: true,
       name: true,
+      logoUrl: true,
       address: true,
       helplineNumber: true,
     },

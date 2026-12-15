@@ -54,6 +54,50 @@ export const HospitalSchema = z.object({
     .optional(),
 })
 
+const HOSPITAL_MEDIA_PATH_REGEX =
+  /^\/api\/v1\/hospital\/media\/file\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isSafeHospitalMediaUrl(value: string): boolean {
+  const trimmed = value.trim()
+  if (HOSPITAL_MEDIA_PATH_REGEX.test(trimmed)) return true
+  try {
+    const url = new URL(trimmed)
+    return url.protocol === "http:" || url.protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+const hospitalImageUrlSchema = z
+  .string()
+  .trim()
+  .min(1, "Image URL cannot be empty")
+  .max(1000, "Image URL is too long")
+  .refine((val) => isSafeHospitalMediaUrl(val), {
+    message: "Image URL must be an uploaded hospital media path or http(s) URL",
+  })
+
+const hospitalLogoUrlSchema = z.preprocess(
+  (val) => (val === "" ? null : val),
+  hospitalImageUrlSchema.nullable().optional(),
+)
+
+const hospitalFacilitiesSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(2, "Facility name must be at least 2 characters")
+      .max(60, "Facility name cannot exceed 60 characters"),
+  )
+  .max(30, "Cannot list more than 30 facilities")
+  .transform((items) => Array.from(new Set(items)))
+
+const hospitalGalleryImagesSchema = z
+  .array(hospitalImageUrlSchema)
+  .max(12, "Cannot attach more than 12 hospital images")
+  .transform((items) => Array.from(new Set(items)))
+
 // Admin updates a hospital's profile/pricing. hospitalId selects the hospital;
 // every other field is optional — only the ones provided are changed.
 export const HospitalUpdateSchema = z
@@ -71,6 +115,9 @@ export const HospitalUpdateSchema = z
     userId: HospitalSchema.shape.userId.optional(),
     password: HospitalSchema.shape.password.optional(),
     perDayPatientCost: HospitalSchema.shape.perDayPatientCost,
+    logoUrl: hospitalLogoUrlSchema,
+    facilities: hospitalFacilitiesSchema.optional(),
+    images: hospitalGalleryImagesSchema.optional(),
   })
   .refine(
     (data) =>
@@ -78,6 +125,18 @@ export const HospitalUpdateSchema = z
         ([key, value]) => key !== "hospitalId" && value !== undefined,
       ),
     { message: "Provide at least one field to update" },
+  )
+
+// Hospital updates its own public profile showcase (logo, facilities, gallery images).
+export const HospitalSelfUpdateSchema = z
+  .object({
+    logoUrl: hospitalLogoUrlSchema,
+    facilities: hospitalFacilitiesSchema.optional(),
+    images: hospitalGalleryImagesSchema.optional(),
+  })
+  .refine(
+    (data) => Object.values(data).some((value) => value !== undefined),
+    { message: "Provide logoUrl, facilities, or images to update" },
   )
 
 export const HospitalLoginSchema = z.object({
@@ -151,6 +210,7 @@ export const HospitalPublicIdentifierSchema = z
 
 export type HospitalCreate = z.infer<typeof HospitalSchema>
 export type HospitalUpdate = z.infer<typeof HospitalUpdateSchema>
+export type HospitalSelfUpdate = z.infer<typeof HospitalSelfUpdateSchema>
 export type HospitalLogin = z.infer<typeof HospitalLoginSchema>
 export type HospitalDeletePatient = z.infer<typeof HospitalDeletePatientSchema>
 export type HospitalVerifyPayment = z.infer<typeof HospitalVerifyPaymentSchema>
