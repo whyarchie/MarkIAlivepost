@@ -57,7 +57,6 @@ describe("public hospital profile", () => {
       userId: "apollo_care",
       address: "12 MG Road, Bengaluru",
       helplineNumber: "18001234567",
-      email: "care@apollocare.example",
       createdAt: new Date("2026-01-01T00:00:00Z"),
       doctor: [
         {
@@ -101,6 +100,7 @@ describe("public hospital profile", () => {
     expect(profile.name).toBe("Apollo Care");
     expect((hospitalFindFirst.mock.calls[0]?.[0] as any).select.password).toBeUndefined();
     expect((hospitalFindFirst.mock.calls[0]?.[0] as any).select.contactNumber).toBeUndefined();
+    expect((hospitalFindFirst.mock.calls[0]?.[0] as any).select.email).toBeUndefined();
     expect((hospitalFindFirst.mock.calls[0]?.[0] as any).select.balance).toBeUndefined();
     expect((hospitalFindFirst.mock.calls[0]?.[0] as any).select.perDayPatientCost).toBeUndefined();
     expect(profile.doctors).toHaveLength(1);

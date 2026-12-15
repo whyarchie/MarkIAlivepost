@@ -174,7 +174,6 @@ export async function GetPublicHospitalProfile(identifier: string) {
       userId: true,
       address: true,
       helplineNumber: true,
-      email: true,
       createdAt: true,
       doctor: {
         select: {
