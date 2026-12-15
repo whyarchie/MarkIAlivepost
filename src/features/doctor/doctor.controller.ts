@@ -14,6 +14,14 @@ import {
   DoctorUsernameParamSchema,
 } from "./doctor.schema";
 import {
+  DoctorVideoCreateSchema,
+  DoctorVideoFileIdParamSchema,
+  DoctorVideoIdParamSchema,
+  DoctorVideoListQuerySchema,
+  DoctorVideoPresignSchema,
+  DoctorVideoUpdateSchema,
+} from "./doctorVideo.schema";
+import {
   AssignDoctorToHospital,
   CreateDoctor,
   DoctorLogin,
@@ -27,6 +35,17 @@ import {
   SearchDoctorsForAdmin,
   UpdateDoctorProfile,
 } from "./doctor.service";
+import {
+  confirmDoctorVideoFile,
+  createDoctorVideo,
+  deleteDoctorVideo,
+  getDoctorVideoFileForServing,
+  listDoctorVideos,
+  listPublicDoctorVideosByUsername,
+  presignDoctorVideoFile,
+  updateDoctorVideo,
+  uploadDoctorVideoFile,
+} from "./doctorVideo.service";
 
 const doctorRouter = express.Router();
 
@@ -699,6 +718,299 @@ async function handlePublicDoctorProfile(
     next(error);
   }
 }
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos/upload:
+ *   post:
+ *     summary: Upload a short health-tip video directly for a doctor profile (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: doctorId
+ *         schema: { type: integer }
+ *         description: Required for Admin or Hospital; optional for Doctor
+ *       - in: header
+ *         name: x-file-name
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         video/mp4:
+ *           schema: { type: string, format: binary }
+ *         video/webm:
+ *           schema: { type: string, format: binary }
+ *         video/quicktime:
+ *           schema: { type: string, format: binary }
+ *     responses:
+ *       201:
+ *         description: Uploaded video metadata and public playback URL
+ */
+doctorRouter.post(
+  "/videos/upload",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  express.raw({
+    type: ["video/mp4", "video/webm", "video/quicktime"],
+    limit: "52mb",
+  }),
+  async (req, res, next) => {
+    try {
+      const contentType = req.get("content-type") || "";
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        throw new AppError(
+          "Provide a valid video payload with Content-Type video/mp4, video/webm, or video/quicktime",
+          400,
+        );
+      }
+
+      const rawDoctorId = req.query.doctorId ?? req.get("x-doctor-id");
+      const doctorId =
+        rawDoctorId !== undefined && rawDoctorId !== ""
+          ? Number(rawDoctorId)
+          : undefined;
+      if (
+        doctorId !== undefined &&
+        (!Number.isInteger(doctorId) || doctorId <= 0)
+      ) {
+        throw new AppError("doctorId must be a positive integer", 400);
+      }
+
+      const fileNameHeader = req.get("x-file-name");
+      const fileName = fileNameHeader
+        ? decodeURIComponent(fileNameHeader)
+        : undefined;
+
+      const data = await uploadDoctorVideoFile(req.user!, {
+        doctorId,
+        buffer: body,
+        mimeType: contentType,
+        fileName,
+      });
+
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos/presign:
+ *   post:
+ *     summary: Request a presigned upload URL for a doctor short video (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     responses:
+ *       201:
+ *         description: Presigned upload URL and public playback URL
+ */
+doctorRouter.post(
+  "/videos/presign",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const input = DoctorVideoPresignSchema.parse(req.body);
+      const data = await presignDoctorVideoFile(req.user!, input);
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos/file/{id}/confirm:
+ *   post:
+ *     summary: Finalize a presigned short video upload (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Verified video file metadata and public URL
+ */
+doctorRouter.post(
+  "/videos/file/:id/confirm",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const fileId = DoctorVideoFileIdParamSchema.parse(req.params.id);
+      const data = await confirmDoctorVideoFile(req.user!, fileId);
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos/file/{id}:
+ *   get:
+ *     summary: Serve an uploaded doctor short video (public, supports HTTP Range)
+ *     tags: [Doctors]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Video stream
+ *       206:
+ *         description: Partial video stream
+ *       302:
+ *         description: Redirect to signed cloud storage video URL
+ *       404:
+ *         description: Video not found
+ */
+doctorRouter.get("/videos/file/:id", async (req, res, next) => {
+  try {
+    const fileId = DoctorVideoFileIdParamSchema.parse(req.params.id);
+    const delivery = await getDoctorVideoFileForServing(fileId);
+
+    res.setHeader("Cache-Control", "private, max-age=60");
+    res.redirect(302, delivery.url);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos:
+ *   get:
+ *     summary: List doctor health-tip videos for management (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: List of doctor videos
+ */
+doctorRouter.get(
+  "/videos",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const query = DoctorVideoListQuerySchema.parse(req.query);
+      const data = await listDoctorVideos(req.user!, query);
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos:
+ *   post:
+ *     summary: Add a short video or video link to a doctor's profile (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     responses:
+ *       201:
+ *         description: Created doctor video
+ */
+doctorRouter.post(
+  "/videos",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const input = DoctorVideoCreateSchema.parse(req.body);
+      const data = await createDoctorVideo(req.user!, input);
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos/{videoId}:
+ *   patch:
+ *     summary: Update a doctor health-tip video (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Updated doctor video
+ */
+doctorRouter.patch(
+  "/videos/:videoId",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const videoId = DoctorVideoIdParamSchema.parse(req.params.videoId);
+      const input = DoctorVideoUpdateSchema.parse(req.body);
+      const data = await updateDoctorVideo(req.user!, videoId, input);
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/videos/{videoId}:
+ *   delete:
+ *     summary: Delete a doctor health-tip video (Admin, Hospital, or Doctor)
+ *     tags: [Doctors]
+ *     security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Deleted doctor video
+ */
+doctorRouter.delete(
+  "/videos/:videoId",
+  AuthUser,
+  requireRole("Admin", "Hospital", "Doctor"),
+  async (req, res, next) => {
+    try {
+      const videoId = DoctorVideoIdParamSchema.parse(req.params.videoId);
+      const data = await deleteDoctorVideo(req.user!, videoId);
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+/**
+ * @swagger
+ * /api/v1/doctor/public/{username}/videos:
+ *   get:
+ *     summary: List published health-tip videos for a doctor's public profile
+ *     tags: [Doctors]
+ *     responses:
+ *       200:
+ *         description: Published videos for the doctor
+ */
+doctorRouter.get("/public/:username/videos", async (req, res, next) => {
+  try {
+    const username = DoctorUsernameParamSchema.parse(req.params.username);
+    const data = await listPublicDoctorVideosByUsername(username);
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
 
 /**
  * @swagger

@@ -51,6 +51,7 @@ const specializationFindUnique = mock(async (query: any): Promise<Record<string,
 const patientConditionGroupBy = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
 const diseaseFindMany = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
 const blogPostFindMany = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
+const doctorVideoFindMany = mock(async (_query: any): Promise<Array<Record<string, unknown>>> => []);
 
 mock.module("../../config/prisma", () => ({
   default: {
@@ -75,6 +76,9 @@ mock.module("../../config/prisma", () => ({
     },
     blogPost: {
       findMany: blogPostFindMany,
+    },
+    doctorVideo: {
+      findMany: doctorVideoFindMany,
     },
   },
 }));
@@ -126,6 +130,8 @@ beforeEach(() => {
   diseaseFindMany.mockResolvedValue([]);
   blogPostFindMany.mockClear();
   blogPostFindMany.mockResolvedValue([]);
+  doctorVideoFindMany.mockClear();
+  doctorVideoFindMany.mockResolvedValue([]);
 });
 
 describe("doctor hospital many-to-many with username and password", () => {

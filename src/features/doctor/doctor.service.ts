@@ -553,6 +553,108 @@ export async function GetPublicDoctorProfileByUsername(username: string) {
     }
   }
 
+  // Fetch published health-tip videos separately so a pending video migration
+  // never breaks the public doctor profile.
+  let videos: Array<{
+    id: number;
+    title: string;
+    description: string | null;
+    topic: string | null;
+    sourceType: "UPLOAD" | "LINK";
+    videoUrl: string;
+    thumbnailUrl: string | null;
+    durationSec: number | null;
+    hospitalId: number | null;
+    hospital: {
+      id: number;
+      name: string;
+    } | null;
+    diseaseId: number | null;
+    disease: {
+      id: number;
+      name: string;
+      type: "CHRONIC" | "ACUTE";
+    } | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
+
+  try {
+    videos = await prisma.doctorVideo.findMany({
+      where: {
+        doctorId: doctor.id,
+        published: true,
+      },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        topic: true,
+        sourceType: true,
+        videoUrl: true,
+        thumbnailUrl: true,
+        durationSec: true,
+        hospitalId: true,
+        hospital: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        diseaseId: true,
+        disease: {
+          select: {
+            id: true,
+            name: true,
+            type: true,
+          },
+        },
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 24,
+    });
+  } catch (err: any) {
+    if (err?.code === "P2022") {
+      const legacyVideos = await prisma.doctorVideo.findMany({
+        where: {
+          doctorId: doctor.id,
+          published: true,
+        },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          topic: true,
+          sourceType: true,
+          videoUrl: true,
+          thumbnailUrl: true,
+          durationSec: true,
+          diseaseId: true,
+          disease: {
+            select: {
+              id: true,
+              name: true,
+              type: true,
+            },
+          },
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 24,
+      });
+      videos = legacyVideos.map((v) => ({
+        ...v,
+        hospitalId: null,
+        hospital: null,
+      }));
+    } else if (err?.code !== "P2021") {
+      throw err;
+    }
+  }
+
   // Aggregate condition counts strictly by diseaseId + status so no patient
   // rows, identifiers, or clinical dates are ever queried or exposed.
   const conditionGroups = await prisma.patientCondition.groupBy({
@@ -625,6 +727,7 @@ export async function GetPublicDoctorProfileByUsername(username: string) {
   return {
     ...doctor,
     blogPosts,
+    videos,
     stats: {
       totalCasesTreated,
       totalCuredCases,

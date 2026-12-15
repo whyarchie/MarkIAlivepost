@@ -6,6 +6,7 @@ model Disease{
     patientConditions PatientCondition[]
     medicalHistories MedicalHistory[]
     blogPosts BlogPost[]
+    doctorVideos DoctorVideo[]
 }
 enum DiseaseType{
      CHRONIC

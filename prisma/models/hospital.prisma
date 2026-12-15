@@ -13,6 +13,7 @@ model Hospital {
     doctor            Doctor[]
     patientCondition  PatientCondition[]
     blogPosts         BlogPost[]
+    doctorVideos      DoctorVideo[]
     aiOverview        HospitalAiOverview?
     createdAt         DateTime           @default(now())
     updatedAt         DateTime           @updatedAt
@@ -83,6 +84,71 @@ model Doctor {
     hospitals          Hospital[]
     patientConditions  PatientCondition[]
     blogPosts          BlogPost[]
+    videos             DoctorVideo[]
+    videoFiles         DoctorVideoFile[]
     createdAt          DateTime           @default(now())
     updatedAt          DateTime           @updatedAt
+}
+
+enum DoctorVideoSource {
+    UPLOAD
+    LINK
+}
+
+enum DoctorVideoAuthorRole {
+    ADMIN
+    HOSPITAL
+    DOCTOR
+}
+
+enum DoctorVideoUploadStatus {
+    PENDING
+    UPLOADED
+}
+
+model DoctorVideo {
+    id             Int                   @id @default(autoincrement())
+    doctorId       Int
+    doctor         Doctor                @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+    hospitalId     Int?
+    hospital       Hospital?             @relation(fields: [hospitalId], references: [id], onDelete: SetNull)
+    diseaseId      Int?
+    disease        Disease?              @relation(fields: [diseaseId], references: [id], onDelete: SetNull)
+    title          String
+    description    String?
+    topic          String?
+    sourceType     DoctorVideoSource
+    videoUrl       String
+    thumbnailUrl   String?
+    durationSec    Int?
+    published      Boolean               @default(true)
+    uploadedByRole DoctorVideoAuthorRole
+    uploadedById   Int
+    upload         DoctorVideoFile?
+    createdAt      DateTime              @default(now())
+    updatedAt      DateTime              @updatedAt
+
+    @@index([doctorId, published, createdAt])
+    @@index([hospitalId])
+    @@index([diseaseId])
+}
+
+model DoctorVideoFile {
+    id             String                  @id @default(uuid())
+    doctorId       Int
+    doctor         Doctor                  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+    doctorVideoId  Int?                    @unique
+    doctorVideo    DoctorVideo?            @relation(fields: [doctorVideoId], references: [id], onDelete: SetNull)
+    uploadedByRole DoctorVideoAuthorRole
+    uploadedById   Int
+    status         DoctorVideoUploadStatus @default(PENDING)
+    storageKey     String                  @unique
+    originalName   String
+    mimeType       String
+    byteSize       Int
+    expiresAt      DateTime
+    createdAt      DateTime                @default(now())
+
+    @@index([doctorId])
+    @@index([status, expiresAt])
 }
