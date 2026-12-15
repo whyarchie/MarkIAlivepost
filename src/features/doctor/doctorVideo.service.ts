@@ -44,6 +44,7 @@ const DOCTOR_VIDEO_INCLUDE = {
     select: {
       id: true,
       name: true,
+      userId: true,
     },
   },
   disease: {
@@ -559,6 +560,7 @@ export async function listPublicDoctorVideosByUsername(username: string) {
         select: {
           id: true,
           name: true,
+          userId: true,
         },
       },
       diseaseId: true,

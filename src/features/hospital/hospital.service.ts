@@ -148,6 +148,283 @@ export async function GetAllHospitals() {
   });
 }
 
+export async function GetPublicHospitalProfile(identifier: string) {
+  const normalized = identifier.trim();
+  if (!normalized) {
+    throw new AppError("Hospital profile not found", 404);
+  }
+
+  const numericId = /^\d+$/.test(normalized) ? Number(normalized) : null;
+
+  const hospital = await prisma.hospital.findFirst({
+    where:
+      numericId && Number.isSafeInteger(numericId) && numericId > 0
+        ? {
+            OR: [
+              { id: numericId },
+              { userId: { equals: normalized, mode: "insensitive" } },
+            ],
+          }
+        : {
+            userId: { equals: normalized, mode: "insensitive" },
+          },
+    select: {
+      id: true,
+      name: true,
+      userId: true,
+      address: true,
+      helplineNumber: true,
+      email: true,
+      createdAt: true,
+      doctor: {
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          yoe: true,
+          about: true,
+          education: true,
+          gender: true,
+          languages: true,
+          consultationFee: true,
+          specialization: {
+            select: {
+              id: true,
+              name: true,
+              description: true,
+            },
+          },
+        },
+        orderBy: [{ yoe: "desc" }, { name: "asc" }],
+      },
+    },
+  });
+
+  if (!hospital) {
+    throw new AppError("Hospital profile not found", 404);
+  }
+
+  // Fetch published articles separately so pending blog migrations never break the profile.
+  let blogPosts: Array<{
+    id: number;
+    slug: string;
+    title: string;
+    summary: string;
+    images: string[];
+    publishedAt: Date | null;
+    createdAt: Date;
+    doctor: {
+      id: number;
+      name: string;
+      username: string;
+    } | null;
+    disease: {
+      id: number;
+      name: string;
+      type: "CHRONIC" | "ACUTE";
+    } | null;
+  }> = [];
+
+  try {
+    blogPosts = await prisma.blogPost.findMany({
+      where: {
+        hospitalId: hospital.id,
+        published: true,
+      },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        summary: true,
+        images: true,
+        publishedAt: true,
+        createdAt: true,
+        doctor: {
+          select: {
+            id: true,
+            name: true,
+            username: true,
+          },
+        },
+        disease: {
+          select: {
+            id: true,
+            name: true,
+            type: true,
+          },
+        },
+      },
+      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+      take: 12,
+    });
+  } catch (err: any) {
+    if (err?.code !== "P2021" && err?.code !== "P2022") {
+      throw err;
+    }
+  }
+
+  // Fetch published health-tip videos linked to this hospital.
+  let videos: Array<{
+    id: number;
+    title: string;
+    description: string | null;
+    topic: string | null;
+    sourceType: "UPLOAD" | "LINK";
+    videoUrl: string;
+    thumbnailUrl: string | null;
+    durationSec: number | null;
+    doctor: {
+      id: number;
+      name: string;
+      username: string;
+      specialization: {
+        id: number;
+        name: string;
+      };
+    };
+    disease: {
+      id: number;
+      name: string;
+      type: "CHRONIC" | "ACUTE";
+    } | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
+
+  try {
+    videos = await prisma.doctorVideo.findMany({
+      where: {
+        hospitalId: hospital.id,
+        published: true,
+      },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        topic: true,
+        sourceType: true,
+        videoUrl: true,
+        thumbnailUrl: true,
+        durationSec: true,
+        doctor: {
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            specialization: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+        disease: {
+          select: {
+            id: true,
+            name: true,
+            type: true,
+          },
+        },
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 24,
+    });
+  } catch (err: any) {
+    if (err?.code !== "P2021" && err?.code !== "P2022") {
+      throw err;
+    }
+  }
+
+  // Aggregate condition counts strictly by diseaseId + status so no patient PII is exposed.
+  const conditionGroups = await prisma.patientCondition.groupBy({
+    by: ["diseaseId", "status"],
+    where: { hospitalId: hospital.id },
+    _count: { id: true },
+  });
+
+  const countsByDisease = new Map<
+    number,
+    { curedCount: number; totalCount: number }
+  >();
+  let totalCasesTreated = 0;
+  let totalCuredCases = 0;
+
+  for (const row of conditionGroups) {
+    const count = row._count.id;
+    totalCasesTreated += count;
+    if (row.status === "RECOVERED") {
+      totalCuredCases += count;
+    }
+
+    const current = countsByDisease.get(row.diseaseId) ?? {
+      curedCount: 0,
+      totalCount: 0,
+    };
+    current.totalCount += count;
+    if (row.status === "RECOVERED") {
+      current.curedCount += count;
+    }
+    countsByDisease.set(row.diseaseId, current);
+  }
+
+  const diseaseIds = Array.from(countsByDisease.keys());
+  const diseases = diseaseIds.length
+    ? await prisma.disease.findMany({
+        where: { id: { in: diseaseIds } },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          description: true,
+        },
+      })
+    : [];
+
+  const treatedConditions = diseases
+    .map((disease) => {
+      const counts = countsByDisease.get(disease.id) ?? {
+        curedCount: 0,
+        totalCount: 0,
+      };
+      return {
+        ...disease,
+        curedCount: counts.curedCount,
+        totalCount: counts.totalCount,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.curedCount - a.curedCount ||
+        b.totalCount - a.totalCount ||
+        a.name.localeCompare(b.name),
+    );
+
+  const curedConditions = treatedConditions
+    .filter((item) => item.curedCount > 0)
+    .map(({ totalCount: _totalCount, ...item }) => item);
+
+  const { doctor: doctors, ...hospitalInfo } = hospital;
+
+  return {
+    ...hospitalInfo,
+    doctors,
+    blogPosts,
+    videos,
+    stats: {
+      totalDoctors: doctors.length,
+      totalCasesTreated,
+      totalCuredCases,
+      uniqueConditionsCured: curedConditions.length,
+      uniqueConditionsTreated: treatedConditions.length,
+    },
+    curedConditions,
+    treatedConditions,
+  };
+}
+
 // Admin updates a hospital's info/pricing. Only the fields present in the
 // payload are written; the password (when provided) arrives already hashed.
 export async function HospitalUpdate(data: HospitalUpdate) {

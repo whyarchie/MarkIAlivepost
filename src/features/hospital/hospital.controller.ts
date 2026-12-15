@@ -1,7 +1,7 @@
 import express from "express";
 import { AuthUser, requireRole } from "../../middleware/Auth";
-import { HospitalLoginSchema, HospitalSchema, HospitalUpdateSchema, HospitalDeletePatientSchema, HospitalVerifyPaymentSchema, HospitalConditionRecommendationSchema } from "./hospital.schema";
-import { GetAllHospitals, GetHospitalById, GetHospitalProfile, GetPatientMedicineForHospital, HospitalAddBalance, HospitalCreate, HospitalDeletePatient, HospitalLogin, HospitalPaymentWebhook, HospitalUpdate, HospitalVerifyPayment, SearchHospital, UpdateConditionRecommendation } from "./hospital.service";
+import { HospitalLoginSchema, HospitalSchema, HospitalUpdateSchema, HospitalDeletePatientSchema, HospitalVerifyPaymentSchema, HospitalConditionRecommendationSchema, HospitalPublicIdentifierSchema } from "./hospital.schema";
+import { GetAllHospitals, GetHospitalById, GetHospitalProfile, GetPatientMedicineForHospital, GetPublicHospitalProfile, HospitalAddBalance, HospitalCreate, HospitalDeletePatient, HospitalLogin, HospitalPaymentWebhook, HospitalUpdate, HospitalVerifyPayment, SearchHospital, UpdateConditionRecommendation } from "./hospital.service";
 import HashPassword from "../../utils/hashUtils";
 import { success } from "zod";
 import { AppError } from "../../utils/AppError";
@@ -181,6 +181,41 @@ hospitalRouter.get('/id', async (req, res, next) => {
     next(error)
   }
 })
+/**
+ * @swagger
+ * /api/v1/hospital/public/{identifier}:
+ *   get:
+ *     summary: Get a hospital's public profile by userId or numeric ID without authentication
+ *     description: Returns public hospital details, affiliated doctors, published hospital-linked health-tip videos, published blog posts, and anonymized recovery statistics without exposing wallet balance, pricing, or patient data.
+ *     tags: [Hospitals]
+ *     parameters:
+ *       - in: path
+ *         name: identifier
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "apollo_care"
+ *     responses:
+ *       200:
+ *         description: Public hospital profile
+ *       404:
+ *         description: Hospital profile not found
+ */
+hospitalRouter.get("/public/:identifier", async (req, res, next) => {
+  try {
+    const identifier = HospitalPublicIdentifierSchema.parse(
+      req.params.identifier,
+    );
+    const data = await GetPublicHospitalProfile(identifier);
+    res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 /**
  * @swagger
  * /api/v1/hospital/me:

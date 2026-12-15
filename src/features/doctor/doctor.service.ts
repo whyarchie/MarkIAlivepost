@@ -471,6 +471,7 @@ export async function GetPublicDoctorProfileByUsername(username: string) {
         select: {
           id: true,
           name: true,
+          userId: true,
           address: true,
           helplineNumber: true,
         },
@@ -568,6 +569,7 @@ export async function GetPublicDoctorProfileByUsername(username: string) {
     hospital: {
       id: number;
       name: string;
+      userId: string;
     } | null;
     diseaseId: number | null;
     disease: {
@@ -599,6 +601,7 @@ export async function GetPublicDoctorProfileByUsername(username: string) {
           select: {
             id: true,
             name: true,
+            userId: true,
           },
         },
         diseaseId: true,

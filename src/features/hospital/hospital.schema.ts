@@ -139,6 +139,16 @@ export const HospitalVerifyPaymentSchema = z.object({
   razorpay_signature: z.string().min(1, "razorpay_signature is required"),
 })
 
+export const HospitalPublicIdentifierSchema = z
+  .string()
+  .trim()
+  .min(1, "Hospital identifier is required")
+  .max(60, "Hospital identifier is too long")
+  .regex(
+    /^[a-zA-Z0-9_]+$/,
+    "Hospital identifier can only contain letters, numbers, and underscores",
+  )
+
 export type HospitalCreate = z.infer<typeof HospitalSchema>
 export type HospitalUpdate = z.infer<typeof HospitalUpdateSchema>
 export type HospitalLogin = z.infer<typeof HospitalLoginSchema>
