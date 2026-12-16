@@ -4,6 +4,7 @@ import { AppError } from "./AppError";
 import { PushNotification } from "./fcm";
 import { GenerateAllHospitalAiOverviews } from "../features/other/dashboard/dashboard.service";
 import { cleanupExpiredChatAttachments } from "../features/chat/chat.service";
+import { syncDiscoverVectorIndex } from "../features/discover/discover.indexer";
 
 // Optional timezone for all scheduled jobs (e.g. "Asia/Kolkata"). Defaults to the
 // server's local time when unset. node-cron interprets the cron expression in it.
@@ -95,5 +96,27 @@ cron.schedule("15 * * * *", async () => {
         if (removed) console.log(`[chat-cleanup] Removed ${removed} expired upload(s)`);
     } catch (error) {
         console.error("[chat-cleanup] Cleanup failed:", error);
+    }
+}, cronOptions)
+
+// ── Daily Discover vector index sync ──────────────────────────────────────────
+// Incrementally re-indexes published recovery blogs, hospitals, and doctors.
+// Unchanged documents (same SHA-256 contentHash) are skipped automatically.
+const DISCOVER_INDEX_CRON = process.env.DISCOVER_INDEX_CRON || "30 3 * * *";
+
+cron.schedule(DISCOVER_INDEX_CRON, async () => {
+    if (!process.env.OPENROUTER_API_KEY) {
+        console.warn("[discover-indexer] Skipping sync: OPENROUTER_API_KEY is not set");
+        return;
+    }
+
+    try {
+        console.log("[discover-indexer] Starting incremental vector index sync…");
+        const result = await syncDiscoverVectorIndex();
+        console.log(
+            `[discover-indexer] Done: indexed=${result.indexed}, skipped=${result.skipped}, deleted=${result.deleted}, failed=${result.failed} (total=${result.totalDocuments})`,
+        );
+    } catch (error) {
+        console.error("[discover-indexer] Daily vector sync failed:", error);
     }
 }, cronOptions)
