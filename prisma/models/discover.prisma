@@ -1,0 +1,20 @@
+enum DiscoverEntityType {
+  HOSPITAL
+  DOCTOR
+  BLOG_POST
+}
+
+model DiscoverVectorDocument {
+  id            Int                            @id @default(autoincrement())
+  entityType    DiscoverEntityType
+  entityId      Int
+  title         String
+  cityHint      String?
+  documentText  String
+  contentHash   String
+  embedding     Unsupported("vector(1536)")?
+  lastIndexedAt DateTime                       @default(now())
+
+  @@unique([entityType, entityId])
+  @@index([entityType])
+}
