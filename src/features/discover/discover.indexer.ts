@@ -1,10 +1,14 @@
 import {
+  buildConditionMap,
+  type ConditionGroupRow,
+  type DiseaseLookupRecord,
+} from "./discover.conditions.ts";
+import {
   buildBlogSearchDocument,
   buildDoctorSearchDocument,
   buildHospitalSearchDocument,
   type DiscoverDocumentPayload,
   type DiscoverEntityTypeValue,
-  type TreatedConditionSummary,
 } from "./discover.document.ts";
 import { generateEmbedding } from "./discover.embeddings.ts";
 import {
@@ -27,19 +31,7 @@ export type SyncDiscoverIndexResult = {
   failed: number;
 };
 
-type DiseaseRecord = {
-  id: number;
-  name: string;
-  type: "CHRONIC" | "ACUTE";
-};
-
-type ConditionGroupRow = {
-  hospitalId?: number | null;
-  doctorId?: number | null;
-  diseaseId: number;
-  status: "STABLE" | "CRITICAL" | "RECOVERED";
-  _count: { id: number };
-};
+// Condition types imported from discover.conditions.ts
 
 export type DiscoverIndexerDb = RawSqlClient & {
   $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -127,7 +119,7 @@ export type DiscoverIndexerDb = RawSqlClient & {
     groupBy(args: unknown): Promise<ConditionGroupRow[]>;
   };
   disease: {
-    findMany(args: unknown): Promise<DiseaseRecord[]>;
+    findMany(args: unknown): Promise<DiseaseLookupRecord[]>;
   };
   discoverVectorDocument: {
     deleteMany(args: unknown): Promise<{ count: number }>;
@@ -143,63 +135,6 @@ export type SyncDiscoverIndexDeps = {
 
 function makeEntityKey(entityType: DiscoverEntityTypeValue, entityId: number): string {
   return `${entityType}:${entityId}`;
-}
-
-function buildConditionMap(
-  rows: ConditionGroupRow[],
-  ownerField: "hospitalId" | "doctorId",
-  diseasesById: Map<number, DiseaseRecord>,
-): Map<number, TreatedConditionSummary[]> {
-  const countsByOwner = new Map<
-    number,
-    Map<number, { curedCount: number; totalCount: number }>
-  >();
-
-  for (const row of rows) {
-    const ownerId = row[ownerField];
-    if (typeof ownerId !== "number") continue;
-
-    let perDisease = countsByOwner.get(ownerId);
-    if (!perDisease) {
-      perDisease = new Map();
-      countsByOwner.set(ownerId, perDisease);
-    }
-
-    const current = perDisease.get(row.diseaseId) ?? {
-      curedCount: 0,
-      totalCount: 0,
-    };
-    const count = row._count.id;
-    current.totalCount += count;
-    if (row.status === "RECOVERED") {
-      current.curedCount += count;
-    }
-    perDisease.set(row.diseaseId, current);
-  }
-
-  const result = new Map<number, TreatedConditionSummary[]>();
-  for (const [ownerId, perDisease] of countsByOwner.entries()) {
-    const summaries: TreatedConditionSummary[] = [];
-    for (const [diseaseId, counts] of perDisease.entries()) {
-      const disease = diseasesById.get(diseaseId);
-      if (!disease) continue;
-      summaries.push({
-        name: disease.name,
-        type: disease.type,
-        curedCount: counts.curedCount,
-        totalCount: counts.totalCount,
-      });
-    }
-    summaries.sort(
-      (a, b) =>
-        b.curedCount - a.curedCount ||
-        b.totalCount - a.totalCount ||
-        a.name.localeCompare(b.name),
-    );
-    result.set(ownerId, summaries);
-  }
-
-  return result;
 }
 
 async function loadAllDiscoverDocuments(
