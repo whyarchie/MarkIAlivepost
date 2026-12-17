@@ -63,24 +63,7 @@ async function sendOpenRouterRequest(apiKey: string, body: Record<string, unknow
   });
 }
 
-// AI_PROVIDER picks the backend: "openrouter" (default) or "foundry"
-// (Claude on Microsoft Foundry, see foundry_ai.ts). Callers keep importing this
-// module either way, so switching is an .env change only.
-export default async function OpenRouterAi(input: AiPrompt): Promise<string> {
-  const provider = (process.env.AI_PROVIDER || "openrouter").trim().toLowerCase();
-  if (provider === "foundry") return FoundryAi(input);
-  if (provider !== "openrouter") {
-    throw new AppError(`Unknown AI_PROVIDER "${provider}" (use "openrouter" or "foundry")`, 500);
-  }
-  return callOpenRouter(input);
-}
-
-async function callOpenRouter({ SystemPrompt, Prompt }: AiPrompt): Promise<string> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    throw new AppError("AI is not configured (OPENROUTER_API_KEY missing)", 500);
-  }
-
+function buildRequestBody(): Record<string, unknown> {
   const model = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
 
   const parsedMaxTokens = Number(process.env.OPENROUTER_MAX_TOKENS);
@@ -89,18 +72,57 @@ async function callOpenRouter({ SystemPrompt, Prompt }: AiPrompt): Promise<strin
       ? Math.floor(parsedMaxTokens)
       : DEFAULT_MAX_TOKENS;
 
-  const baseBody = {
+  return {
     model,
-    // A separate system/user split gives the system prompt inherent priority.
-    messages: [
-      { role: "system", content: `${SystemPrompt}\n\n${INJECTION_GUARD}` },
-      { role: "user", content: Prompt },
-    ],
     // Low temperature keeps the structured JSON output stable and parseable.
     temperature: 0.2,
     // Explicit cap avoids OpenRouter reserving credits for the model's full
     // output ceiling, which triggers a 402 on low balances (see note above).
     max_tokens: maxTokens,
+  };
+}
+
+function buildMessages({ SystemPrompt, Prompt }: AiPrompt) {
+  // A separate system/user split gives the system prompt inherent priority.
+  return [
+    { role: "system", content: `${SystemPrompt}\n\n${INJECTION_GUARD}` },
+    { role: "user", content: Prompt },
+  ];
+}
+
+function resolveProvider(): string {
+  return (process.env.AI_PROVIDER || "openrouter").trim().toLowerCase();
+}
+
+function assertOpenRouterProvider(provider: string): void {
+  if (provider !== "openrouter") {
+    throw new AppError(`Unknown AI_PROVIDER "${provider}" (use "openrouter" or "foundry")`, 500);
+  }
+}
+
+function getApiKey(): string {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    throw new AppError("AI is not configured (OPENROUTER_API_KEY missing)", 500);
+  }
+  return apiKey;
+}
+
+// AI_PROVIDER picks the backend: "openrouter" (default) or "foundry"
+// (Claude on Microsoft Foundry, see foundry_ai.ts). Callers keep importing this
+// module either way, so switching is an .env change only.
+export default async function OpenRouterAi(input: AiPrompt): Promise<string> {
+  const provider = resolveProvider();
+  if (provider === "foundry") return FoundryAi(input);
+  assertOpenRouterProvider(provider);
+  return callOpenRouter(input);
+}
+
+async function callOpenRouter(input: AiPrompt): Promise<string> {
+  const apiKey = getApiKey();
+  const baseBody = {
+    ...buildRequestBody(),
+    messages: buildMessages(input),
   };
 
   const { reasoning, hasExplicitEffort } = resolveReasoningConfig();
@@ -163,4 +185,145 @@ async function callOpenRouter({ SystemPrompt, Prompt }: AiPrompt): Promise<strin
   console.log(choice?.message?.content)
   // Empty string is safe: both callers' parsers tolerate an empty/blank response.
   return choice?.message?.content ?? "";
+}
+
+export type StreamTextOptions = {
+  maxTokens?: number;
+  onDelta: (delta: string) => void;
+};
+
+/**
+ * Streaming variant for prose-only answers (e.g. the Discover summary that
+ * renders before recommendation cards are ready). Emits each text delta via
+ * `onDelta` and resolves with the full accumulated text.
+ *
+ * Foundry falls back to a non-streaming call that emits a single delta.
+ */
+export async function streamOpenRouterText(
+  input: AiPrompt,
+  options: StreamTextOptions,
+): Promise<string> {
+  const provider = resolveProvider();
+  if (provider === "foundry") {
+    const text = await FoundryAi(input);
+    if (text) options.onDelta(text);
+    return text;
+  }
+  assertOpenRouterProvider(provider);
+
+  const apiKey = getApiKey();
+  const baseBody: Record<string, unknown> = {
+    ...buildRequestBody(),
+    messages: buildMessages(input),
+    stream: true,
+  };
+  if (options.maxTokens && options.maxTokens > 0) {
+    baseBody.max_tokens = Math.floor(options.maxTokens);
+  }
+
+  const { reasoning, hasExplicitEffort } = resolveReasoningConfig();
+
+  let response = await sendOpenRouterRequest(apiKey, { ...baseBody, reasoning });
+
+  if (!response.ok) {
+    let detail = await response.text().catch(() => "");
+    if (
+      !hasExplicitEffort &&
+      response.status === 400 &&
+      /reasoning/i.test(detail) &&
+      !/mandatory/i.test(detail)
+    ) {
+      response = await sendOpenRouterRequest(apiKey, baseBody);
+      if (!response.ok) {
+        detail = await response.text().catch(() => "");
+      }
+    }
+    if (!response.ok) {
+      throw new AppError(
+        `AI request failed (${response.status})${detail ? `: ${detail.slice(0, 300)}` : ""}`,
+        502,
+      );
+    }
+  }
+
+  if (!response.body) {
+    throw new AppError("AI streaming response had no body", 502);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let fullText = "";
+  let finished = false;
+
+  const processEvent = (eventText: string): void => {
+    const dataLines = eventText
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim());
+    if (!dataLines.length) return;
+    const payload = dataLines.join("\n");
+    if (payload === "[DONE]") {
+      finished = true;
+      return;
+    }
+    let chunk: {
+      choices?: {
+        delta?: { content?: string };
+        error?: { code?: number; message?: string };
+      }[];
+      error?: { code?: number; message?: string };
+    };
+    try {
+      chunk = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (chunk.error) {
+      throw new AppError(
+        `AI upstream error (${chunk.error.code ?? "unknown"}): ${String(chunk.error.message ?? "").slice(0, 200)}`,
+        502,
+      );
+    }
+    const choice = chunk.choices?.[0];
+    if (choice?.error) {
+      throw new AppError(
+        `AI upstream error (${choice.error.code ?? "unknown"}): ${String(choice.error.message ?? "").slice(0, 200)}`,
+        502,
+      );
+    }
+    const delta = choice?.delta?.content;
+    if (delta) {
+      fullText += delta;
+      options.onDelta(delta);
+    }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const eventText = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        processEvent(eventText);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processEvent(buffer);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+
+  if (!finished && !fullText) {
+    throw new AppError("AI streaming response ended without content", 502);
+  }
+
+  return fullText;
 }

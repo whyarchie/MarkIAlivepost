@@ -4,6 +4,7 @@ import {
   detectOffTopicQuery,
   detectUrgentSymptoms,
   discoverHealthcareMatches,
+  discoverHealthcareMatchesStreaming,
   EMERGENCY_GUIDANCE,
   MEDICAL_DISCLAIMER,
 } from "./discover.ai.ts";
@@ -205,5 +206,149 @@ describe("discover AI reasoning & guardrails", () => {
     assert.equal(result.recommendedHospitals[0]?.id, 4);
     assert.equal(result.recommendedDoctors.length, 1);
     assert.equal(result.recommendedDoctors[0]?.id, 9);
+  });
+
+  test("streaming pipeline emits summary deltas then resolves grounded cards with the streamed summary", async () => {
+    const deltas: string[] = [];
+
+    const result = await discoverHealthcareMatchesStreaming(
+      { query: "uncontrolled diabetes in Delhi" },
+      { onSummaryDelta: (delta) => deltas.push(delta) },
+      {
+        searchCandidates: async () => makeSearchResult(),
+        callAi: async () =>
+          JSON.stringify({
+            isOffTopic: false,
+            isUrgent: false,
+            summary: "JSON summary that should be replaced by the stream.",
+            recommendedHospitals: [
+              { id: 4, reason: "14 diabetes recoveries.", matchedConditions: ["Diabetes Mellitus Type 2"] },
+            ],
+            recommendedDoctors: [
+              { id: 9, reason: "Endocrinologist in recovery story.", matchedConditions: ["Diabetes Mellitus Type 2"] },
+            ],
+            suggestedFollowUps: [],
+          }),
+        streamSummary: async (_input, onDelta) => {
+          onDelta("Apollo Care Delhi ");
+          onDelta("matches your diabetes search.");
+          return "Apollo Care Delhi matches your diabetes search.";
+        },
+      },
+    );
+
+    assert.deepEqual(deltas, [
+      "Apollo Care Delhi ",
+      "matches your diabetes search.",
+    ]);
+    assert.equal(result.summary, "Apollo Care Delhi matches your diabetes search.");
+    assert.equal(result.usedAi, true);
+    assert.equal(result.recommendedHospitals.length, 1);
+    assert.equal(result.recommendedHospitals[0]?.id, 4);
+    assert.equal(result.recommendedHospitals[0]?.helplineNumber, "011-12345678");
+    assert.equal(result.recommendedDoctors.length, 1);
+    assert.equal(result.recommendedDoctors[0]?.id, 9);
+    assert.equal(result.disclaimer, MEDICAL_DISCLAIMER);
+  });
+
+  test("streaming pipeline keeps grounded card summary when the summary stream fails", async () => {
+    const deltas: string[] = [];
+
+    const result = await discoverHealthcareMatchesStreaming(
+      { query: "uncontrolled diabetes in Delhi" },
+      { onSummaryDelta: (delta) => deltas.push(delta) },
+      {
+        searchCandidates: async () => makeSearchResult(),
+        callAi: async () =>
+          JSON.stringify({
+            isOffTopic: false,
+            isUrgent: false,
+            summary: "Grounded JSON summary.",
+            recommendedHospitals: [],
+            recommendedDoctors: [],
+            suggestedFollowUps: [],
+          }),
+        streamSummary: async () => {
+          throw new Error("stream failed");
+        },
+      },
+    );
+
+    assert.deepEqual(deltas, []);
+    assert.equal(result.summary, "Grounded JSON summary.");
+    assert.equal(result.usedAi, true);
+  });
+
+  test("streaming pipeline never emits AI summary text when the cards call falls back (usedAi=false)", async () => {
+    const deltas: string[] = [];
+
+    const result = await discoverHealthcareMatchesStreaming(
+      { query: "uncontrolled diabetes in Delhi" },
+      { onSummaryDelta: (delta) => deltas.push(delta) },
+      {
+        searchCandidates: async () => makeSearchResult(),
+        callAi: async () => {
+          throw new Error("OpenRouter 502");
+        },
+        streamSummary: async (_input, onDelta) => {
+          onDelta("Streamed summary text.");
+          return "Streamed summary text.";
+        },
+      },
+    );
+
+    // Cards fell back to deterministic pgvector summary; the streamed prose
+    // must not replace it because the grounded AI pass did not succeed.
+    assert.equal(result.usedAi, false);
+    assert.notEqual(result.summary, "Streamed summary text.");
+    assert.match(result.summary, /Found 1 hospital\(s\) and 1 doctor\(s\)/);
+    assert.equal(result.recommendedHospitals.length, 1);
+  });
+
+  test("streaming pipeline without a delta sink uses the single-call path", async () => {
+    let streamCalled = false;
+
+    const result = await discoverHealthcareMatchesStreaming(
+      { query: "uncontrolled diabetes in Delhi" },
+      {},
+      {
+        searchCandidates: async () => makeSearchResult(),
+        callAi: async () =>
+          JSON.stringify({
+            isOffTopic: false,
+            isUrgent: false,
+            summary: "Single-call summary.",
+            recommendedHospitals: [],
+            recommendedDoctors: [],
+            suggestedFollowUps: [],
+          }),
+        streamSummary: async () => {
+          streamCalled = true;
+          return "";
+        },
+      },
+    );
+
+    assert.equal(streamCalled, false);
+    assert.equal(result.summary, "Single-call summary.");
+  });
+
+  test("streaming pipeline still blocks off-topic queries before search or AI", async () => {
+    let searchCalled = false;
+
+    const result = await discoverHealthcareMatchesStreaming(
+      { query: "write python code for fibonacci sequence" },
+      { onSummaryDelta: () => {} },
+      {
+        searchCandidates: async () => {
+          searchCalled = true;
+          return makeSearchResult();
+        },
+      },
+    );
+
+    assert.equal(searchCalled, false);
+    assert.equal(result.isOffTopic, true);
+    assert.equal(result.recommendedHospitals.length, 0);
   });
 });
