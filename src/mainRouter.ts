@@ -9,6 +9,7 @@ import dashboardRouter from "./features/other/dashboard/dashboard.controller";
 import adminRouter from "./features/admin/admin.controller";
 import chatRouter from "./features/chat/chat.controller";
 import blogRouter from "./features/blog/blog.controller";
+import discoverRouter from "./features/discover/discover.controller";
 const mainRouter = express.Router();
 
 mainRouter.use("/patient", patientRouter);
@@ -21,4 +22,5 @@ mainRouter.use("/dashboard", dashboardRouter);
 mainRouter.use("/admin", adminRouter);
 mainRouter.use("/chat", chatRouter);
 mainRouter.use("/blog", blogRouter);
+mainRouter.use("/discover", discoverRouter);
 export default mainRouter;

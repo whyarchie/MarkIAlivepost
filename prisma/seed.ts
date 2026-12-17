@@ -53,13 +53,17 @@ async function main() {
             where: { userId: 'apollo_delhi' },
             // Balance is stored in paise as a 32-bit INTEGER (max 2,147,483,647 paise ≈ ₹2.14 Cr);
             // seed ₹2 Cr (2,000,000,000 paise) safely within Int range.
-            update: { balance: 2_000_000_000 },
+            update: {
+                balance: 2_000_000_000,
+                facilities: ['24/7 Emergency', 'Endocrinology & Diabetes Clinic', 'Pulmonology Lab', 'Diagnostic Imaging'],
+            },
             create: {
                 name: 'Apollo Hospital Delhi',
                 helplineNumber: '011-26825000',
                 contactNumber: '9810012345',
                 email: 'billing@apollodelhi.com',
                 address: 'Sarita Vihar, Delhi Mathura Road, New Delhi - 110076',
+                facilities: ['24/7 Emergency', 'Endocrinology & Diabetes Clinic', 'Pulmonology Lab', 'Diagnostic Imaging'],
                 userId: 'apollo_delhi',
                 password: hashedPassword,
                 balance: 2_000_000_000,
@@ -67,26 +71,32 @@ async function main() {
         }),
         prisma.hospital.upsert({
             where: { userId: 'aiims_delhi' },
-            update: {},
+            update: {
+                facilities: ['24/7 Trauma & ICU', 'Internal Medicine', 'Pulmonary Critical Care', 'Hypertension Clinic'],
+            },
             create: {
                 name: 'AIIMS New Delhi',
                 helplineNumber: '011-26588500',
                 contactNumber: '9810026588',
                 email: 'billing@aiims.edu',
                 address: 'Sri Aurobindo Marg, Ansari Nagar, New Delhi - 110029',
+                facilities: ['24/7 Trauma & ICU', 'Internal Medicine', 'Pulmonary Critical Care', 'Hypertension Clinic'],
                 userId: 'aiims_delhi',
                 password: hashedPassword,
             },
         }),
         prisma.hospital.upsert({
             where: { userId: 'fortis_gurgaon' },
-            update: {},
+            update: {
+                facilities: ['24/7 Emergency', 'Infectious Disease Unit', 'Platelet & Blood Bank', 'Critical Care ICU'],
+            },
             create: {
                 name: 'Fortis Memorial Research Institute',
                 helplineNumber: '0124-4962200',
                 contactNumber: '9810049622',
                 email: 'billing@fortishealthcare.com',
                 address: 'Sector 44, Gurugram, Haryana - 122002',
+                facilities: ['24/7 Emergency', 'Infectious Disease Unit', 'Platelet & Blood Bank', 'Critical Care ICU'],
                 userId: 'fortis_gurgaon',
                 password: hashedPassword,
             },
@@ -569,6 +579,99 @@ async function main() {
     });
 
     console.log(`✅ Seeded admin: ${admin.userId}`);
+
+    // ── 12. Recovery Blog Posts (for Discover RAG & Blog testing) ───
+    const blogSeeds = [
+        {
+            slug: 'type-2-diabetes-remission-delhi-apollo',
+            title: 'How Structured Glycemic Monitoring Reversed Uncontrolled Type 2 Diabetes in 6 Months',
+            summary: 'A 52-year-old patient with HbA1c 9.4%, fatigue, and early foot tingling achieved stable blood sugar (HbA1c 5.8%) through continuous glucose tracking, nutrition coaching, and supervised medication tapering.',
+            content:
+                '<h2>Initial Symptoms &amp; Assessment</h2><p>The patient presented with persistent high fasting blood sugar, daytime fatigue, frequent thirst, and mild tingling in the feet (early diabetic neuropathy). Baseline HbA1c was 9.4%.</p><h2>Care Plan at Apollo Hospital Delhi</h2><p>Under the supervision of Dr. Rajesh Sharma, the team combined basal insulin titration, metformin optimization, daily 30-minute post-meal walks, and low-glycemic Indian meal planning.</p><h2>Recovery Outcome</h2><p>Within 16 weeks, fasting glucose stabilized below 105 mg/dL, neuropathic tingling subsided, and by 6 months HbA1c improved to 5.8% with reduced medication dependency.</p>',
+            doctorId: doctors[0].id,
+            hospitalId: hospitals[0].id,
+            diseaseId: diseaseId('Diabetes Mellitus Type 2'),
+            publishedAt: new Date('2026-10-12T10:00:00Z'),
+        },
+        {
+            slug: 'chronic-asthma-night-wheezing-control-apollo',
+            title: 'Overcoming Nocturnal Asthma Wheezing & Dust Triggers Without Frequent Rescue Inhalers',
+            summary: 'Targeted spirometry, allergen control, and controller inhaler therapy helped a chronic asthma patient sleep uninterrupted and cut rescue inhaler usage by 90%.',
+            content:
+                '<h2>Presenting Symptoms</h2><p>The patient struggled with midnight coughing, chest tightness, wheezing after seasonal pollution spikes, and shortness of breath while climbing stairs.</p><h2>Pulmonology Protocol</h2><p>Dr. Priya Patel conducted pulmonary function testing (spirometry), stepped up maintenance inhaled corticosteroid-LABA therapy, and built a personalized asthma action plan.</p><h2>Recovery Outcome</h2><p>Within 8 weeks, peak flow readings normalized, night awakenings stopped completely, and emergency nebulizations were eliminated.</p>',
+            doctorId: doctors[1].id,
+            hospitalId: hospitals[0].id,
+            diseaseId: diseaseId('Asthma'),
+            publishedAt: new Date('2026-10-25T10:00:00Z'),
+        },
+        {
+            slug: 'acute-pneumonia-icu-oxygen-recovery-aiims',
+            title: 'Rapid Stabilization & Lung Recovery from Severe Community-Acquired Pneumonia',
+            summary: 'Early critical-care triage, non-invasive oxygen support, and targeted IV antibiotics restored normal lung saturation from 88% to 98% within 10 days.',
+            content:
+                '<h2>Clinical Presentation</h2><p>The patient arrived with high-grade fever, productive cough, severe weakness, and low oxygen saturation (SpO2 88% on room air).</p><h2>ICU &amp; Pulmonary Rehabilitation</h2><p>Managed by Dr. Ankit Gupta at AIIMS New Delhi, rapid chest imaging and sputum cultures guided targeted antibiotic therapy alongside humidified oxygen support and chest physiotherapy.</p><h2>Outcome</h2><p>Fever resolved within 72 hours, oxygen support was weaned by day 5, and full exercise tolerance returned within 3 weeks.</p>',
+            doctorId: doctors[2].id,
+            hospitalId: hospitals[1].id,
+            diseaseId: diseaseId('Pneumonia'),
+            publishedAt: new Date('2026-11-04T10:00:00Z'),
+        },
+        {
+            slug: 'dengue-fever-low-platelets-recovery-fortis',
+            title: 'Managing Dengue Fever & Dropping Platelet Counts Safely Through Structured Hydration',
+            summary: 'Close daily CBC monitoring, fluid-balance management, and post-viral recovery care resolved high fever and restored normal platelet counts without complications.',
+            content:
+                '<h2>Symptoms &amp; Warning Signs</h2><p>The patient experienced sudden high fever, severe joint and retro-orbital pain, nausea, and a platelet count drop to 42,000/mcL.</p><h2>Monitoring Protocol</h2><p>Dr. Manpreet Singh at Fortis Memorial Research Institute tracked hematocrit and platelet trends every 12 hours while maintaining precise IV and oral electrolyte hydration.</p><h2>Full Recovery</h2><p>Platelets rebounded above 150,000/mcL by day 6, fever subsided cleanly, and post-dengue fatigue resolved within two weeks.</p>',
+            doctorId: doctors[3].id,
+            hospitalId: hospitals[2].id,
+            diseaseId: diseaseId('Dengue Fever'),
+            publishedAt: new Date('2026-11-18T10:00:00Z'),
+        },
+        {
+            slug: 'uncontrolled-hypertension-bp-control-aiims',
+            title: 'Bringing Resistant Hypertension (170/105 mmHg) Down to Safe Levels Through Combined Care',
+            summary: 'Ambulatory blood pressure mapping, sodium reduction, and dual-agent therapy normalized stubbornly high blood pressure and resolved morning headaches.',
+            content:
+                '<h2>Background</h2><p>A patient with years of erratic blood pressure readings (170/105 mmHg), morning occipital headaches, and dizziness sought specialized evaluation.</p><h2>Treatment Strategy</h2><p>Dr. Rajesh Sharma ruled out secondary causes, introduced 24-hour ambulatory BP monitoring, and paired low-sodium dietary coaching with combination antihypertensive therapy.</p><h2>Outcome</h2><p>Home readings stabilized around 122/78 mmHg within 6 weeks with zero headaches or dizziness.</p>',
+            doctorId: doctors[0].id,
+            hospitalId: hospitals[1].id,
+            diseaseId: diseaseId('Hypertension'),
+            publishedAt: new Date('2026-12-01T10:00:00Z'),
+        },
+    ];
+
+    for (const post of blogSeeds) {
+        await prisma.blogPost.upsert({
+            where: { slug: post.slug },
+            update: {
+                title: post.title,
+                summary: post.summary,
+                content: post.content,
+                published: true,
+                publishedAt: post.publishedAt,
+                doctorId: post.doctorId,
+                hospitalId: post.hospitalId,
+                diseaseId: post.diseaseId,
+                authorRole: 'ADMIN',
+                authorId: admin.id,
+            },
+            create: {
+                slug: post.slug,
+                title: post.title,
+                summary: post.summary,
+                content: post.content,
+                images: [],
+                published: true,
+                publishedAt: post.publishedAt,
+                doctorId: post.doctorId,
+                hospitalId: post.hospitalId,
+                diseaseId: post.diseaseId,
+                authorRole: 'ADMIN',
+                authorId: admin.id,
+            },
+        });
+    }
+
+    console.log(`✅ Seeded ${blogSeeds.length} recovery blog posts`);
 
     console.log('\n🎉 Database seeding complete!');
 }
